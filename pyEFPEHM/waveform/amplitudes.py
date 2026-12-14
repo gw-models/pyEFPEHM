@@ -359,41 +359,45 @@ def analytical_Nlm_p(p, e2, y, nu, dmu, dchi=0, mode_array=[[2,0],[2,1],[2,2],[3
 
 	return Nlms
 
-#function to compute the Fourier modes needed to describe waveform at a given tolerance
+#function to compute the Fourier modes needed to describe waveform at a given tolerance, at each of the states given by the arrays e2, y and dchi
 def Fourier_modes_needed(e2, y, nu, dmu, dchi=0, tol=1e-4, pmin=-30, pmax=100, mode_array=[[2,0],[2,1],[2,2],[3,0],[3,1],[3,2],[3,3],[4,0],[4,2],[4,4]], pn_amplitude_order=2):
 	
-	#compute analytical norm
+	#make sure the states are 1D arrays of the same length
+	e2, y, dchi = np.broadcast_arrays(np.atleast_1d(e2), np.atleast_1d(y), np.atleast_1d(dchi))
+
+	#compute analytical norm at each state
 	H_norm2 = compute_H_norm2_PNconsistent(e2, y, nu, dmu, dchi=dchi, mode_array=mode_array, pn_amplitude_order=pn_amplitude_order)
 	
 	#compute array of ps
 	ps = np.arange(pmin, pmax+1)
 	ps = ps[ps!=0]
 	
-	#compute Fourier modes
-	Nlm = analytical_Nlm_p(ps, e2, y, nu, dmu, dchi=dchi, mode_array=mode_array, pn_amplitude_order=pn_amplitude_order).flatten()
-
-	#set modes with m==0 and p<0 to 0 to avoid double counting them
-	Nlm[((np.asarray(mode_array)[:,1]==0)[:,None] & (ps < 0)[None,:]).flatten()] = 0
+	#compute Fourier modes, with shape (len(e2), len(mode_array), len(ps))
+	Nlm = np.swapaxes(analytical_Nlm_p(np.broadcast_to(ps, (len(e2), len(ps))), e2[:,None], y[:,None], nu, dmu, dchi=dchi[:,None], mode_array=mode_array, pn_amplitude_order=pn_amplitude_order), 0, 1)
 
 	#compute the normalized amplitudes
-	normed_Nlms = (np.square(Nlm.real) + np.square(Nlm.imag))/H_norm2
+	normed_Nlms = (np.square(Nlm.real) + np.square(Nlm.imag))/H_norm2[:,None,None]
 
-	#sort the elements from larger to smaller
-	idxs_sort = np.argsort(-normed_Nlms)
-	normed_Nlms_sorted = normed_Nlms[idxs_sort]
+	#set modes with m==0 and p<0 to 0 to avoid double counting them
+	m0_pneg = (np.asarray(mode_array)[:,1]==0)[:,None] & (ps<0)
+	normed_Nlms[:, m0_pneg] = 0
+
+	#sort the modes of each state from larger to smaller
+	normed_Nlms_sorted = np.sort(normed_Nlms.reshape(len(e2), -1), axis=-1)[:,::-1]
 
 	#compute cumulative norm
-	cum_norm = np.cumsum(normed_Nlms_sorted, axis=0)
+	cum_norm = np.cumsum(normed_Nlms_sorted, axis=-1)
 	
-	#check that total norm of modes makes sense
-	if abs(1 - cum_norm[-1])>tol:
-		warnings.warn('For e2=%.2g, y=%.2g, nu=%.2g, pmin=%s, pmax=%s, the relative error between the exact norm and the norm estimated with sum is larger than tol=%.3g. (exact - sum)/exact=%.4g'%(e2, y, nu, pmin, pmax, tol, 1 - cum_norm[-1]), UserWarning, stacklevel=2)
+	#check that total norm of modes makes sense, reporting the state where it is worst
+	i_worst = np.argmax(np.abs(1 - cum_norm[:,-1]))
+	if abs(1 - cum_norm[i_worst,-1])>tol:
+		warnings.warn('For e2=%.2g, y=%.2g, nu=%.2g, pmin=%s, pmax=%s, the relative error between the exact norm and the norm estimated with sum is larger than tol=%.3g. (exact - sum)/exact=%.4g'%(e2[i_worst], y[i_worst], nu, pmin, pmax, tol, 1 - cum_norm[i_worst,-1]), UserWarning, stacklevel=2)
 	
-	#find how many Fourier modes have to be included
-	N_fourier_needed = 1 + np.searchsorted(cum_norm, cum_norm[-1] - tol, side='right')
+	#find the position of the smallest mode that has to be included at each state, so that the norm of the excluded ones is below tol
+	i_last = np.sum(cum_norm[:,:-1] <= (cum_norm[:,-1:] - tol), axis=-1)
 
-	#compute the orders needed
-	idxs_needed = np.unravel_index(idxs_sort[:N_fourier_needed], (len(mode_array), len(ps)))
+	#the needed modes of each state are the nonzero ones at least as large as that one (the threshold is 0 if tol is below round-off)
+	needed = (normed_Nlms >= normed_Nlms_sorted[np.arange(len(e2)), i_last, None, None]) & (normed_Nlms > 0)
 
-	#return two arrays, one with index of mode in mode array and other with the corresponding value of p of each
-	return idxs_needed[0], ps[idxs_needed[1]]
+	#return the ps, and a boolean array marking the needed modes and the Fourier modes, both of shape (len(e2), len(mode_array), len(ps))
+	return ps, needed, Nlm

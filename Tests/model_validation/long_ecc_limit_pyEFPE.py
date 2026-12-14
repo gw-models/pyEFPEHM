@@ -21,6 +21,8 @@ start_runtime = time.time()
 
 #model to consider
 approx_string = "SEOBNRv5EHM"
+#pyEFPEHM model fitted to it (or one of its variants in pyEFPE_variants.py)
+template_approx_string = "pyEFPEHM"
 
 #simulation parameters
 q = 1.0    #0.5
@@ -82,6 +84,7 @@ levels = 20
 
 #file to save results in
 string_ID = '_q_%.2g_s1z_%.2g_s2z_%.2g_mc_%.2g_%.2g_%s_ecc_%.2g_%.2g_%s_fmax_%.2gISCO_pn_%s_%s_%s_HMs_%s_%s'%(q, s1z, s2z, chirp_masses[0], chirp_masses[-1], len(chirp_masses), eccentricities[0], eccentricities[-1], len(eccentricities), fmax_fISCO, pn_phase_order, pn_spin_order, pn_amplitude_order, len(mode_array), psd_name)
+if template_approx_string!="pyEFPEHM": string_ID += '_template_'+template_approx_string
 result_file = outdir+'/'+approx_string+'_vs_pyEFPE_min_mm_results'+string_ID+'.pickle'
 
 #create base pyEFPE dictionary
@@ -159,7 +162,7 @@ except:
 			print('\nmc=%.2gMsun, ecc=%.2g, seglen=%.fs, f_max=%.fHz'%(mc, ecc, seglens[imc,iecc], f_maxs[imc,iecc]))
 
 			#compute the minimum mismatches and the parameters for which it is minimized for each case
-			min_mm[imc,iecc], dt_shift_sh[imc,iecc], ang_sh[imc,iecc], amp_sh[imc,iecc], pol_h[imc,iecc], params_min = numerically_minimize_mismatch(h_signal, freqs, p_pyEFPE, minimize_parameters, asd=asd, rtol_e=rtol_e, rtol_p=rtol_p, maxiter=maxiter, popsize=popsize, disp=True, workers=workers)
+			min_mm[imc,iecc], dt_shift_sh[imc,iecc], ang_sh[imc,iecc], amp_sh[imc,iecc], pol_h[imc,iecc], params_min = numerically_minimize_mismatch(h_signal, freqs, p_pyEFPE, minimize_parameters, approx_string=template_approx_string, asd=asd, rtol_e=rtol_e, rtol_p=rtol_p, maxiter=maxiter, popsize=popsize, disp=True, workers=workers)
 
 			print('mm =', min_mm[imc,iecc])
 			print('Minimum pyEFPE params: '+''.join(['%s = %.3g, '%(name, val) for name, val in zip(minimize_parameters, params_min)])[:-2])

@@ -9,6 +9,7 @@ os.environ.update(
 import pyEFPE
 import pyEFPEHM
 from utils_compute_mismatches import *
+from pyEFPE_variants import pyEFPE_module
 
 import numpy as np
 from matplotlib import pyplot as plt
@@ -80,6 +81,15 @@ pyEFPE_2 = pyEFPEHM,
 labels = ['HA_1', 'HA_0'],
 params_pyEFPE_1 = {'horizon_absorption': True,},
 update_params_pyEFPE_2 = {'horizon_absorption': False,},
+)
+
+#pyEFPEHM against its variant without radiation-reaction spin torque (see pyEFPE_variants.py)
+comparison_info["no_RRST"] = dict(
+pyEFPE_1 = pyEFPEHM,
+pyEFPE_2 = pyEFPE_module('pyEFPEHM_no_RRST'),
+labels = ['pyEFPEHM', 'pyEFPEHM_no_RRST'],
+params_pyEFPE_1 = {},
+update_params_pyEFPE_2 = {},
 )
 
 #Chirp mass bounds as a function of segment length

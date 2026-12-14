@@ -167,11 +167,12 @@ minimize_parameters = comparison_info[comparison_name]["minimize_parameters"]
 params_pyEFPE       = comparison_info[comparison_name]["params_pyEFPE"]
 precessing          = comparison_info[comparison_name]["precessing"]
 flim_type           = comparison_info[comparison_name]["flim_type"]
+template_approx_string = comparison_info[comparison_name].get("template_approx_string", "pyEFPEHM")
 
 if __name__ == "__main__":
 
 	#generate string id
-	string_id  = generate_string_ID(Nsamples, precessing, approximant, psd_name, mc_low, mc_high, q_low, q_high, s1_high, s2_high, flim_type, pn_spin_order, pn_phase_order, pn_amplitude_order, params_pyEFPE, minimize_parameters=minimize_parameters, ecc_high=ecc_high, fmax_flim=fmax_flim)
+	string_id  = generate_string_ID(Nsamples, precessing, approximant, psd_name, mc_low, mc_high, q_low, q_high, s1_high, s2_high, flim_type, pn_spin_order, pn_phase_order, pn_amplitude_order, params_pyEFPE, minimize_parameters=minimize_parameters, ecc_high=ecc_high, fmax_flim=fmax_flim, template_approx_string=template_approx_string)
 
 	#Try to load a dictionary with the samples
 	try:
@@ -179,7 +180,7 @@ if __name__ == "__main__":
 	except:
 		print('Failed to load %s\nComputing Mismatches:'%(outdir+'/params'+string_id+'.pickle'))
 		#compute the mismatches using our function
-		samples = random_mismatches_with_EFPE(Nsamples, approximant, seglen=seglen, f_min=f_min, flim_type=flim_type, fmax_flim=fmax_flim, psd_name=psd_name, distance_Mpc=distance_Mpc, mc_low=mc_low, mc_high=mc_high, q_low=q_low, q_high=q_high, s1_high=s1_high, s2_high=s2_high, ecc_high=ecc_high, precessing=precessing, params_pyEFPE=params_pyEFPE, pn_spin_order=pn_spin_order, pn_phase_order=pn_phase_order, pn_amplitude_order=pn_amplitude_order, outdir=outdir, f_min_gen_fact=f_min_gen_fact, minimize_parameters=minimize_parameters, nworkers=nworkers, rtol_e=rtol_e, rtol_p=rtol_p, maxiter=maxiter, popsize=popsize)
+		samples = random_mismatches_with_EFPE(Nsamples, approximant, seglen=seglen, f_min=f_min, flim_type=flim_type, fmax_flim=fmax_flim, psd_name=psd_name, distance_Mpc=distance_Mpc, mc_low=mc_low, mc_high=mc_high, q_low=q_low, q_high=q_high, s1_high=s1_high, s2_high=s2_high, ecc_high=ecc_high, precessing=precessing, params_pyEFPE=params_pyEFPE, pn_spin_order=pn_spin_order, pn_phase_order=pn_phase_order, pn_amplitude_order=pn_amplitude_order, outdir=outdir, f_min_gen_fact=f_min_gen_fact, minimize_parameters=minimize_parameters, nworkers=nworkers, rtol_e=rtol_e, rtol_p=rtol_p, maxiter=maxiter, popsize=popsize, template_approx_string=template_approx_string)
 
 	print('\nTop %s realizations with largest mismatch\n'%(N_top_MM_print))
 	#print the parameters associated with the top ones

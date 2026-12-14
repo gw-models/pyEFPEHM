@@ -16,6 +16,7 @@ import numpy as np
 import pickle
 import multiprocessing as mp
 from utils_compute_mismatches import *
+from pyEFPE_variants import pyEFPE_module, horizon_absorption_dphasing, RRST_dphasing
 from scipy.interpolate import CubicSpline
 
 # pybop downloaded from https://github.com/gmorras/pybop
@@ -27,40 +28,6 @@ warnings.filterwarnings("ignore", message="Waveform has no stationary times", ca
 
 import time
 start_runtime = time.time()
-
-#universal constants
-t_sun_s = 4.92549094831e-6  #GMsun/c**3 [s]
-
-#function to compute the dephasing due to horizon absortion
-def horizon_absorption_dphasing(p_pyEFPE):
-	
-	#compute mass related things
-	m1, m2 = t_sun_s*p_pyEFPE['mass1'], t_sun_s*p_pyEFPE['mass2']
-	M, mu1, mu2, nu, dmu = pyEFPEHM.utils.mass_params_from_m1_m2(m1, m2)
-	
-	#compute reduced spins
-	s1_vec = mu1*np.array([p_pyEFPE['spin1x'], p_pyEFPE['spin1y'], p_pyEFPE['spin1z']])
-	s2_vec = mu2*np.array([p_pyEFPE['spin2x'], p_pyEFPE['spin2y'], p_pyEFPE['spin2z']])
-	
-	#compute spin scalars
-	chi_eff = s1_vec[2] + s2_vec[2]
-	dchi    = s1_vec[2] - s2_vec[2]
-	s2_1    = np.sum(np.square(s1_vec))
-	s2_2    = np.sum(np.square(s2_vec))
-
-	#compute spin factor of horizon absortion term
-	kHA = (dmu + (9./8.)*(s2_1 - s2_2))*dchi + chi_eff*(1 - 2*nu + (9./8.)*(s2_1 + s2_2) + (45./16.)*dchi*dchi + (15./16.)*chi_eff*chi_eff)
-
-	#compute initial PN parameter
-	e20 = p_pyEFPE['eccentricity']*p_pyEFPE['eccentricity']
-	y0 = ((np.pi*M*p_pyEFPE['f22_start'])**(1/3))/np.sqrt(1 - e20)
-	#compute final PN parameter
-	if 'f22_end' in p_pyEFPE:
-		yf = min((np.pi*M*p_pyEFPE['f22_end'])**(1/3), 6**-0.5)
-	else:
-		yf = 6**-0.5
-	
-	return ((5./32.)**2)*(4./5.)*kHA*np.log(yf/y0)/nu
 
 #function to compute EFPE waveform in batches
 def batched_pyEFPE_generate_waveform(EFPE_class, freqs, batch_size=100000):
@@ -117,6 +84,10 @@ def batched_bo_minimize_mismatch(signal, freqs, pyEFPE_params, minimize_paramete
 		#extract information from minimization
 		params_min = minimize_result['x_best']
 
+		#keep the input parameters (spins not rotated) if the bayesian optimization did not improve on them
+		params_0 = [0. if pname in ['phase_s', 'phase_s1', 'phase_s2'] else pyEFPE_params.get(pname, 0.) for pname in minimize_parameters]
+		if batched_mismatch_t_ph_amp_pol_minimized_varying_params(params_0, minimize_parameters, signal, freqs, pyEFPE_params, EFPE, asd, batch_size=batch_size, fft_padding_fact=fft_padding_fact) < minimize_result['y_best']: params_min = params_0
+
 	else:
 		params_min = []
 
@@ -143,6 +114,17 @@ s_range = (0., 1.),
 dphase_function = horizon_absorption_dphasing,
 dphase_label  = r'$\frac{5}{256} \frac{\tilde{\kappa}_{H,0}}{\nu} \log{\frac{y_f}{y_0}}$',
 )
+
+#pyEFPEHM against its variant without radiation-reaction spin torque (see pyEFPE_variants.py)
+comparison_info["no_RRST"] = comparison_info["HorizonAbsorption"].copy()
+comparison_info["no_RRST"].update(dict(
+pyEFPE_2 = pyEFPE_module('pyEFPEHM_no_RRST'),
+params_pyEFPE_1 = {},
+update_params_pyEFPE_2 = {},
+dphase_function = RRST_dphasing,
+dphase_label = r'$\Delta\lambda_\mathrm{RRST}^\mathrm{LO}$',
+dphase_symbol = r'$\Delta\lambda_\mathrm{RRST}^\mathrm{LO}$',
+))
 
 #store the information about the different interferometers
 ifo_info = {}
@@ -183,7 +165,7 @@ fancy_name = 'LISA (4yr)',
 ############################################################################
 
 #type of comparison
-comparison_name = 'HorizonAbsorption'
+comparison_name = 'no_RRST'
 
 #number of samples
 Nsamples = 1024
@@ -196,7 +178,7 @@ ifo = 'LIGO_Aplus'
 
 #output directory
 outdir = './outdir/pyEFPE_version_comparisons/'
-plotdir = outdir
+plotdir = outdir+'/Plots/'
 
 #fft padding factor for mismatch time minimization
 fft_padding_fact=2
@@ -238,6 +220,7 @@ s_range = comparison_info[comparison_name]['s_range']
 #function to compute dphasing
 dphase_function = comparison_info[comparison_name].get('dphase_function', None)
 dphase_label    = comparison_info[comparison_name].get('dphase_label', None)
+dphase_symbol   = comparison_info[comparison_name].get('dphase_symbol', r'$\Delta \lambda_\mathrm{th}$')
 
 #if required, compute the ASD
 if type(psd_name)==str:
@@ -362,7 +345,8 @@ except:
 if dphase_function is not None:
 	dphases = np.zeros(Nsamples)
 	for i in range(Nsamples):
-		dphases[i] = dphase_function(result['list_params_pyEFPE_1'][i])
+		#dephasing up to the end of the analyzed band (f_max) or the ISCO, whichever comes first
+		dphases[i] = dphase_function(dict(result['list_params_pyEFPE_1'][i], f22_end=f_max))
 
 #########################################################################
 
@@ -375,6 +359,8 @@ if not os.path.exists(plotdir): os.makedirs(plotdir)
 
 from matplotlib import colors
 from matplotlib import pyplot as plt
+from matplotlib.lines import Line2D
+
 plt.rcParams.update({
         'axes.grid': False,
         'axes.labelsize': 28,
@@ -417,27 +403,34 @@ if dphase_function is not None:
 	ipos = dphases>min_abs_dphase
 	ineg = dphases<-min_abs_dphase
 	plt.figure(figsize=(9,8))
-	plt.scatter(dphases[ipos], result['MM'][ipos], c=result['mc'][ipos], s=marker_s, marker='o', norm=colors.LogNorm(vmin=mc_range[0], vmax=mc_range[1]))
-	plt.scatter(np.abs(dphases[ineg]), np.abs(result['MM'][ineg]), c=result['mc'][ineg], s=marker_s, marker='x', norm=colors.LogNorm(vmin=mc_range[0], vmax=mc_range[1]))
-	from matplotlib.lines import Line2D
-	handles = [Line2D([], [], color='k', marker='o', linestyle='None', markersize=np.sqrt(marker_s), label='$\Delta \lambda_\mathrm{th} > 0$'),
-	           Line2D([], [], color='k', marker='x', linestyle='None', markersize=np.sqrt(marker_s), label='$\Delta \lambda_\mathrm{th} < 0$')]
+	handles = []
+	if np.any(ipos):
+		plt.scatter(dphases[ipos], result['MM'][ipos], c=result['mc'][ipos], s=marker_s, marker='o', norm=colors.LogNorm(vmin=mc_range[0], vmax=mc_range[1]))
+	if np.any(ineg):
+		plt.scatter(np.abs(dphases[ineg]), np.abs(result['MM'][ineg]), c=result['mc'][ineg], s=marker_s, marker='x', norm=colors.LogNorm(vmin=mc_range[0], vmax=mc_range[1]))
+	if np.any(ipos) and np.any(ineg):
+		handles.append(Line2D([], [], color='k', marker='o', linestyle='None', markersize=np.sqrt(marker_s), label=r'$%s > 0$'%(dphase_symbol.strip('$'))))
+		handles.append(Line2D([], [], color='k', marker='x', linestyle='None', markersize=np.sqrt(marker_s), label=r'$%s < 0$'%(dphase_symbol.strip('$'))))
+	
 	# best fit of log(MM) = n*log(|dphase|) + c with the slope n fixed
 	ivalid = (ipos | ineg) & np.isfinite(result['MM']) & (result['MM']>0)
 	if np.any(ivalid):
 		abs_dphase = np.abs(dphases[ivalid])
 		c_fit = np.median(np.log(np.abs(result['MM'][ivalid])) - n_fit*np.log(abs_dphase))
 		xfit = np.array([abs_dphase.min(), abs_dphase.max()])
-		line_fit, = plt.plot(xfit, np.exp(c_fit)*xfit**n_fit, 'k--', lw=3, label=r'$\overline{\mathcal{MM}} = %.3g \left|\Delta \lambda_\mathrm{th} \right|^{%s}$'%(np.exp(c_fit), n_fit))
+		line_fit, = plt.plot(xfit, np.exp(c_fit)*xfit**n_fit, 'k--', lw=3, label=r'$\overline{\mathcal{MM}} = %.3g \left| %s \right|^{%s}$'%(np.exp(c_fit), dphase_symbol.strip('$'), n_fit))
 		handles.append(line_fit)
 		plt.xlim(*xfit)
 
 	plt.title(ifo_info[ifo]['fancy_name'])
-	plt.xlabel(r'$\left| \Delta \lambda_\mathrm{th} \right| = \left| %s \right|$'%(dphase_label.strip('$')))
+	#write the expression of the dephasing only if it is not just its symbol
+	if dphase_label == dphase_symbol: plt.xlabel(r'$\left| %s \right|$'%(dphase_symbol.strip('$')))
+	else:                             plt.xlabel(r'$\left| %s \right| = \left| %s \right|$'%(dphase_symbol.strip('$'), dphase_label.strip('$')))
 	plt.ylabel(r'$\overline{\mathcal{MM}}$')
 	plt.xscale('log')
 	plt.yscale('log')
-	plt.legend(handles=handles, loc='lower right', borderaxespad=0.35, fontsize=0.8*plt.rcParams['legend.fontsize'])
+	if handles:
+		plt.legend(handles=handles, loc='lower right', borderaxespad=0.35, fontsize=0.8*plt.rcParams['legend.fontsize'])
 	plt.colorbar(label=r'$\mathcal{M}_c \; [M_\odot]$')
 	plt.tight_layout()
 	plt.savefig(plotdir+'/MM_absdeltalambda'+string_id+'.pdf')

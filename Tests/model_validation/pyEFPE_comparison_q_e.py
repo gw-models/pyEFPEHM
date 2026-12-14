@@ -15,6 +15,7 @@ except: print("Warning: could not import pyEFPEHM")
 import numpy as np
 import pickle
 from utils_compute_mismatches import *
+from pyEFPE_variants import pyEFPE_module, horizon_absorption_dphasing
 from scipy.interpolate import CubicSpline
 
 # pybop downloaded from https://github.com/gmorras/pybop
@@ -26,40 +27,6 @@ warnings.filterwarnings("ignore", message="Waveform has no stationary times", ca
 
 import time
 start_runtime = time.time()
-
-#universal constants
-t_sun_s = 4.92549094831e-6  #GMsun/c**3 [s]
-
-#function to compute the dephasing due to horizon absortion
-def horizon_absorption_dphasing(p_pyEFPE):
-	
-	#compute mass related things
-	m1, m2 = t_sun_s*p_pyEFPE['mass1'], t_sun_s*p_pyEFPE['mass2']
-	M, mu1, mu2, nu, dmu = pyEFPEHM.utils.mass_params_from_m1_m2(m1, m2)
-	
-	#compute reduced spins
-	s1_vec = mu1*np.array([p_pyEFPE['spin1x'], p_pyEFPE['spin1y'], p_pyEFPE['spin1z']])
-	s2_vec = mu2*np.array([p_pyEFPE['spin2x'], p_pyEFPE['spin2y'], p_pyEFPE['spin2z']])
-	
-	#compute spin scalars
-	chi_eff = s1_vec[2] + s2_vec[2]
-	dchi    = s1_vec[2] - s2_vec[2]
-	s2_1    = np.sum(np.square(s1_vec))
-	s2_2    = np.sum(np.square(s2_vec))
-
-	#compute spin factor of horizon absortion term
-	kHA = (dmu + (9./8.)*(s2_1 - s2_2))*dchi + chi_eff*(1 - 2*nu + (9./8.)*(s2_1 + s2_2) + (45./16.)*dchi*dchi + (15./16.)*chi_eff*chi_eff)
-
-	#compute initial PN parameter
-	e20 = p_pyEFPE['eccentricity']*p_pyEFPE['eccentricity']
-	y0 = ((np.pi*M*p_pyEFPE['f22_start'])**(1/3))/np.sqrt(1 - e20)
-	#compute final PN parameter
-	if 'f22_end' in p_pyEFPE:
-		yf = min((np.pi*M*p_pyEFPE['f22_end'])**(1/3), 6**-0.5)
-	else:
-		yf = 6**-0.5
-	
-	return ((5./32.)**2)*(4./5.)*kHA*np.log(yf/y0)/nu
 
 #function to compute EFPE waveform in batches
 def batched_pyEFPE_generate_waveform(EFPE_class, freqs, batch_size=100000):
@@ -149,6 +116,16 @@ es = np.linspace(0, 0.7, 15),
 norm_dphase_function = horizon_absorption_dphasing,
 normed_dphase_label  = r'$\Delta \lambda/\Delta \lambda^\mathrm{QC}_\mathrm{H}$',
 )
+
+#pyEFPEHM against its variant without radiation-reaction spin torque (see pyEFPE_variants.py)
+comparison_info["no_RRST"] = comparison_info["HorizonAbsorption"].copy()
+comparison_info["no_RRST"].update(dict(
+pyEFPE_2 = pyEFPE_module('pyEFPEHM_no_RRST'),
+params_pyEFPE_1 = {},
+update_params_pyEFPE_2 = {},
+norm_dphase_function = None,
+normed_dphase_label = None,
+))
 
 #store the information about the different interferometers
 ifo_info = {}

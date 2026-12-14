@@ -14,7 +14,7 @@ e0_max = 0.5
 
 #pn spin orders to loop over
 pn_spin_order_min = 4
-pn_spin_order_max = 7
+pn_spin_order_max = 8
 
 #simulation PN parameters
 y0 = 0.05

@@ -13,6 +13,22 @@ from scipy.integrate import solve_ivp
 from pyEFPEHM.utils.utils import *
 from pyEFPEHM.waveform.functions import *
 
+#function to compute the elliptic integral of the third kind \Pi(n;\phi;m) using Carlsons symmetric form RJ and the elliptic integral of the first kind K(m)
+def my_ellipPI(n, m, phi=None):
+	
+	#if phi is not given, return complete integral
+	if phi is None:
+		return scipy.special.ellipk(m) + (n/3)*scipy.special.elliprj(0, 1-m, 1, 1-n)
+	#otherwise, return the corresponding incomplete integral
+	else:
+		sphi = np.sin(phi)
+		sphi2 = sphi*sphi
+		nsphi2 = n*sphi2
+		#guard the first two elliprj arguments against negative round-off (they are >=0 mathematically)
+		one_m_sphi2 = np.maximum(1 - sphi2, 0)
+		one_m_msphi2 = np.maximum(1 - m*sphi2, 0)
+		return scipy.special.ellipkinc(phi, m) + (nsphi2/3)*sphi*scipy.special.elliprj(one_m_sphi2, one_m_msphi2, 1, 1-nsphi2)
+
 ################################################################################################################################################
 
 #function to compute basic precession averaged quantities of 2106.10291

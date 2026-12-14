@@ -17,7 +17,7 @@ for p in test_samples:
 	#initialize class
 	PN_derivatives = pyEFPE_PN_derivatives(p['m1'], p['m2'], p['s2_1'], p['s2_2'], q1=p['q1'], q2=p['q2'], o1=p['o1'], o2=p['o2'])
 	
-	print(PN_derivatives.Dy_De2_Dl_Ddl(p['y'], p['e2'], p['chi_eff'], p['dchi'], p['dchi2'], p['sperp2']))
+	print(PN_derivatives.Dy_De2_Dl_Ddl(p['y'], p['e2'], p['chi_eff'], p['dchi'], p['chi_eff']*p['chi_eff'], p['dchi']*p['chi_eff'], p['dchi2'], p['sperp2']))
 	print()
 
 #samples with tidal effects
@@ -37,6 +37,6 @@ for p in tidal_samples:
 	Lambda23_1=p['Lambda23_1'], Lambda23_2=p['Lambda23_2'], Lambda32_1=p['Lambda32_1'], Lambda32_2=p['Lambda32_2'], Sigma23_1=p['Sigma23_1'], Sigma23_2=p['Sigma23_2'], Sigma32_1=p['Sigma32_1'], Sigma32_2=p['Sigma32_2']
 	, pn_tidal_order=15)
 	
-	print(PN_derivatives.Dy_De2_Dl_Ddl(p['y'], p['e2'], p['chi_eff'], p['dchi'], p['dchi2'], p['sperp2']))
+	print(PN_derivatives.Dy_De2_Dl_Ddl(p['y'], p['e2'], p['chi_eff'], p['dchi'], p['chi_eff']*p['chi_eff'], p['dchi']*p['chi_eff'], p['dchi2'], p['sperp2']))
 	print()
 

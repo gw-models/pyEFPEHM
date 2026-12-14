@@ -1,36 +1,30 @@
 import os
 import numpy as np
-from pyEFPEHM.waveform.functions import *
+from scipy.interpolate import CubicSpline
+import pyEFPEHM
+from pyEFPEHM.waveform.functions import forb_of_y
 from tqdm import tqdm
+
+#universal constants
+t_sun_s = 4.92549094831e-6  #GMsun/c**3 [s]
 
 #####################################################################################################################################
 
-#function to solve evolution of log(e2) as a function of log(y)
-def solve_ivp_dloge2_dlogy(loge20, logy0, logyf, m1, m2, sz_1, sz_2, q1=1, q2=1, o1=1, o2=1, pn_phase_order=6, pn_spin_order=6, rtol=1e-12, atol=1e-12):
-	
-	#initialize class to compute PN derivatives
-	PN_derivatives = pyEFPE_PN_derivatives(m1, m2, sz_1*sz_1, sz_2*sz_2, q1=q1, q2=q2, o1=o1, o2=o2, pn_phase_order=pn_phase_order, pn_spin_order=pn_spin_order)
-	
-	#compute constants that will be used throught evolution
-	dchi = sz_1 - sz_2
-	chi_eff = sz_1 + sz_2
-	dchi2 = dchi*dchi
-	sperp2_prec_avg = 0
-	
-	#function to compute d\log(e2)/d\log{y}
-	def dloge2_dlogy(logy, loge2):
-		#compute e2 and y
-		e2 = np.exp(loge2)
-		y = np.exp(logy)
-		
-		#compute Radiation Reaction derivatives
-		Dy, De2, Dl, Ddl = PN_derivatives.Dy_De2_Dl_Ddl(y, e2, chi_eff, dchi, dchi2, sperp2_prec_avg)
-		
-		#return dloge2/dlogy
-		return [(y*De2)/(e2*Dy)]
+#function to compute log(e2) at logys evolving with pyEFPEHM a binary with e2=e20 at y=exp(logys[0])
+def loge2_of_logy_pyEFPE(logys, e20, q, chi1, chi2):
 
-	#solve system of differential equations
-	return solve_ivp(dloge2_dlogy, [logy0, logyf], [loge20], dense_output=True, method='RK45', rtol=rtol, atol=atol)
+	#initialize pyEFPEHM. Only the orbital evolution is needed, so do not interpolate amplitudes and only compute the (2,2,2) harmonic
+	wf = pyEFPEHM.pyEFPE({'mass1': 1, 'mass2': q, 'eccentricity': e20**0.5, 'f22_start': 2*forb_of_y(np.exp(logys[0]), e20, (1 + q)*t_sun_s),
+	                      'spin1x': chi1[0], 'spin1y': chi1[1], 'spin1z': chi1[2], 'spin2x': chi2[0], 'spin2y': chi2[1], 'spin2z': chi2[2],
+	                      'Interpolate_Amplitudes': False, 'mode_array': [[2,2]], 'harmonic_array': [[2,2,2]]})
+
+	#sample y and e2 at 10 points per Runge-Kutta step (ts + hs overshoots the final time in the last step)
+	all_ts = wf.sol.all_ts
+	ts = (all_ts[:-1,None] + np.diff(all_ts)[:,None]*np.linspace(0, 1, 10, endpoint=False)[None,:]).ravel()
+	y, e2 = wf.sol(np.append(ts, all_ts[-1]), idxs=[0,1])
+
+	#interpolate log(e2) in log(y)
+	return CubicSpline(np.log(y), np.log(e2))(logys)
 
 #####################################################################################################################################
 
@@ -45,28 +39,28 @@ Nys = 1000
 #range of parameters to consider
 loge20_min = np.log(0.01)
 loge20_max = np.log(0.9)
-q_min = 0
+q_min = 0.02
 q_max = 1
 s_max = 1
 
 #####################################################################################################################################
 
 #create random parameters to explore
-loge20s, qs, sz_1s, sz_2s = np.random.uniform([loge20_min, q_min,-s_max,-s_max],
-                                              [loge20_max, q_max, s_max, s_max],
-                                              size=(N_tests,4)).T
+loge20s, qs = np.random.uniform([loge20_min, q_min], [loge20_max, q_max], size=(N_tests,2)).T
+
+#create random spins with magnitudes ~U[0, s_max] and isotropic directions, with shape (N_tests, 2, 3)
+cos_ths, phs = np.random.uniform(-1, 1, size=(N_tests,2)), np.random.uniform(0, 2*np.pi, size=(N_tests,2))
+sin_ths = np.sqrt(1 - cos_ths*cos_ths)
+chis = np.random.uniform(0, s_max, size=(N_tests,2,1))*np.stack([sin_ths*np.cos(phs), sin_ths*np.sin(phs), cos_ths], axis=-1)
 
 #create array of log(y) to evaluate solution in
 logys = np.linspace(logy0, logyf, Nys)
 #create array to strore solution
 loge2s = np.zeros((N_tests, Nys))
-for ip, [loge20, q, sz_1, sz_2] in enumerate(tqdm(zip(loge20s, qs, sz_1s, sz_2s), total=N_tests)):
-	
-	#solve corresponding differential equation
-	ivp_sol = solve_ivp_dloge2_dlogy(loge20, logy0, logyf, 1, q, sz_1, sz_2)
+for ip, [loge20, q, (chi1, chi2)] in enumerate(tqdm(zip(loge20s, qs, chis), total=N_tests)):
 
-	#evaluate it in the required values of logy
-	loge2s[ip] = ivp_sol.sol(logys)
+	#evolve the binary with pyEFPEHM and evaluate log(e2) in the required values of logy
+	loge2s[ip] = loge2_of_logy_pyEFPE(logys, np.exp(loge20), q, chi1, chi2)
 
 #compute e2/e02
 e2s_e20s = np.exp(loge2s - loge20s[:,None])

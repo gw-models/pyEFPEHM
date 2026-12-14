@@ -42,10 +42,6 @@ start_soltime = time.time()
 wf.interpolate_Apc_prec()
 print("\nTime to interpolate Apc: %s seconds \n" % (time.time() - start_soltime))
 
-start_soltime = time.time()
-wf.interpolate_Nlm_p()
-print("\nTime to interpolate Nlm_p: %s seconds \n" % (time.time() - start_soltime))
-
 #print waveform time-domain amplitude
 print('Waveform duration: %.5gs'%(-wf.sol.ts[0]))
 #print info on the necessary modes
@@ -85,11 +81,13 @@ for iorder, order in enumerate(orders):
 
 print('\nSeries reversing errors for orders =', orders, '->', errors)
 
-#test subroutine to compute stationary times
+#test subroutine to compute stationary times, at the pairs (frequency, interpolant) of all interpolants, i.e. at the frequencies in the interval [w0, wf) of each interpolant
 freqs = np.arange(flow, fhigh, 1/seglen)
+ws = 2*np.pi*freqs
 
 start_soltime = time.time()
-f_idxs, interp_idxs, t_stationary, phase_stationary, Tnm_stationary = wf.stationary_times(freqs)
+f_idxs, interp_idxs = pyEFPEHM.utils.concatenated_ranges(np.searchsorted(ws, wf.ts_interp_w0, side='left'), np.searchsorted(ws, wf.ts_interp_wf, side='left'))
+f_idxs, interp_idxs, t_stationary, phase_stationary, Tnm_stationary = wf.stationary_times(ws, f_idxs, interp_idxs)
 print("\nTime to compute stationary times: %s seconds \n" % (time.time() - start_soltime))
 
 #compute frequencies deduced from these stationary times
@@ -113,20 +111,6 @@ Nlm_p_abs_err = np.abs(Nlm_p_exact - Nlm_p_interp)
 Nlm_p_rel_err = np.abs(0.5*(Nlm_p_exact - Nlm_p_interp)/(Nlm_p_exact + Nlm_p_interp))
 print('Absolute error in Nlm_p mode interpolation: MSE: %.3g    max: %.3g'%(np.linalg.norm(Nlm_p_abs_err)/(Nlm_p_exact.size**0.5), np.amax(Nlm_p_abs_err)))
 print('Relative error in Nlm_p mode interpolation: MSE: %.3g    max: %.3g'%(np.linalg.norm(Nlm_p_rel_err)/(Nlm_p_exact.size**0.5), np.amax(Nlm_p_rel_err)))
-
-#extract the modes that are in the stationary times
-multipole_idxs = wf.necessary_multipole_idxs[interp_idxs]
-ps = wf.necessary_ps[interp_idxs]
-
-#test Amplitude generation
-start_soltime = time.time()
-Apc_prec = wf.compute_Apc_prec(t_stationary, multipole_idxs, ps)
-print("\nTime to compute Apc_prec: %s seconds \n" % (time.time() - start_soltime))
-
-#test SUA amplitude generation
-start_soltime = time.time()
-SUA_Amps = wf.SUA_Amplitudes(t_stationary, interp_idxs, Tnm_stationary)
-print("\nTime to compute SUA Amplitudes: %s seconds \n" % (time.time() - start_soltime))
 
 #test polarization generation
 start_soltime = time.time()
@@ -233,9 +217,9 @@ for im, mode in enumerate(wf.mode_array):
 
 	if wf.Apc_prec_cspline[im] is not None:
 	
-		#compute exact and interpolated amplitudes (set p=1 to not conjugate amplitude)
-		Apc_prec_exact.append(wf_exact.compute_Apc_prec(times_plot, np.full(len(times_plot),im), np.full(len(times_plot), 1)))
-		Apc_prec_interp.append(     wf.compute_Apc_prec(times_plot, np.full(len(times_plot),im), np.full(len(times_plot), 1)))
+		#compute exact and interpolated amplitudes (with no negative m points, so that no amplitude is conjugated)
+		Apc_prec_exact.append(wf_exact.raw_Apc_prec_im(times_plot, im, []))
+		Apc_prec_interp.append(     wf.raw_Apc_prec_im(times_plot, im, []))
 
 		iP, label_P = 1, r'\times' #iP, label_P = 0, r'+'
 		plt.plot(x_plot, np.abs( Apc_prec_exact[-1][:,iP])**2, label=r'$|A_{%s, %s}|^2$'%(label_P, mode))

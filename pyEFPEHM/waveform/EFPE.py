@@ -13,13 +13,10 @@ import warnings
 from pyEFPEHM.utils.utils import *
 from pyEFPEHM.utils.wigner import *
 from pyEFPEHM.utils.cython_utils import my_cgroup_idxs_by_vals
+from pyEFPEHM.utils.constants import t_sun_s, Mpc_s
 from pyEFPEHM.waveform.functions import *
 from pyEFPEHM.waveform.amplitudes import *
 from scipy.interpolate import CubicSpline
-
-#universal constants
-t_sun_s = 4.92549094831e-6  #GMsun/c**3 [s]
-Mpc_s = 1.02927125054339e14 #Mpc/c in [s]
 
 #Class to compute a post-Newtonian eccentric and precessing waveform. We mostly follow arXiv:2604.11903, arxiv:2502.03929, arxiv:2106.10291 and arXiv:1801.08542, and for the amplitudes, arxiv:2507.00169
 class pyEFPE:
@@ -165,16 +162,12 @@ class pyEFPE:
 			Absolute tolerance when integrating ODEs.
 			If array, absolute tolerances on [y, e2, l, dl, DJ2, bpsip, phiz0, zeta0]
 			- Default: [1e-12, 1e-12,  1e-8,  1e-8, 1e-12,  1e-8,  1e-6,  1e-6]
-		NecessaryModes_UpdatePeriod: int
-			Number of Runge-Kutta iterations between updates to necessary of modes - Default: 4
 		Series_Reversion_Order: int
 			Order up to which we perform series reversion when computing interpolant of stationary times - Default: 5
 		Interpolate_Amplitudes: bool
 			Choose whether or not to interpolate the amplitudes to speed up waveform evaluation - Default: True
 		Interp_points_per_prec_cycle: int
 			Number of points per precession cycle used to interpolate the precession amplitudes - Default: 40
-		Extra_interp_points_Nlm_p: int
-			Number of extra points over the Runge-Kutta segments used to interpolate each Fourier mode amplitude - Default: 0
 		SPA_Frequency_rtol: float
 			Minimum accepted value of (f(t_SPA) - f)/f when solving for t_SPA - Default: 1e-12
 		SUA_kmax: int
@@ -212,11 +205,9 @@ class pyEFPE:
 		          'DJ2_tol': 1e-10,
 		          'RR_sol_rtol': [1e-10, 1e-10, 1e-12, 1e-12, 1e-10, 1e-12, 1e-12, 1e-12],
 		          'RR_sol_atol': [1e-12, 1e-12,  1e-8,  1e-8, 1e-12,  1e-8,  1e-6,  1e-6],
-		          'NecessaryModes_UpdatePeriod': 4,
 		          'Series_Reversion_Order': 5,
 		          'Interpolate_Amplitudes': True,
 		          'Interp_points_per_prec_cycle': 40,
-		          'Extra_interp_points_Nlm_p': 0,
 		          'SPA_Frequency_rtol': 1e-12,
 		          'SUA_kmax': 1,
 		         }
@@ -275,10 +266,10 @@ class pyEFPE:
 		
 		#compute initial conditions for RK, in the following, v=[y, e2, l, dl, DJ2, bpsip, phiz0, zeta0]
 		#also obtain the effective (possibly clamped) reference frequency, the 0PN squared eccentricity estimate at f22_start and the clamping flag
-		self.v_ini, self.yf, self.s2_1, self.s2_2, self.MSA, self.cos_theta_JN, self.sin_theta_JN, self.phi_JN, self.gamma_pol, self.fref_orb_eff, self.e2_0_est, self.ref_clamped = initial_conditions_for_RR_eqs(self.f0_orb, self.fref_orb, self.ff_orb, self.e_ref, self.m1, self.m2, self.spin0_1, self.spin0_2, self.inclination, self.phi_ref, self.phi_e_ref, DJ2_tol=params['DJ2_tol'], pn_spin_order=params['pn_spin_order'])
+		self.v_ini, self.yf, self.MSA, self.cos_theta_JN, self.sin_theta_JN, self.phi_JN, self.gamma_pol, self.fref_orb_eff, self.e2_0_est, self.ref_clamped = initial_conditions_for_RR_eqs(self.f0_orb, self.fref_orb, self.ff_orb, self.e_ref, self.m1, self.m2, self.spin0_1, self.spin0_2, self.inclination, self.phi_ref, self.phi_e_ref, DJ2_tol=params['DJ2_tol'], pn_spin_order=params['pn_spin_order'])
 
 		#initialize class to compute PN derivatives
-		self.PN_derivatives = pyEFPE_PN_derivatives(self.m1, self.m2, self.s2_1, self.s2_2, q1=self.q1, q2=self.q2, o1=self.o1, o2=self.o2,
+		self.PN_derivatives = pyEFPE_PN_derivatives(self.m1, self.m2, self.MSA.s2_1, self.MSA.s2_2, q1=self.q1, q2=self.q2, o1=self.o1, o2=self.o2,
 		  Lambda2_1=self.Lambda2_1, Lambda2_2=self.Lambda2_2, Lambda3_1=self.Lambda3_1, Lambda3_2=self.Lambda3_2, Sigma2_1=self.Sigma2_1, Sigma2_2=self.Sigma2_2,
 		  Lambda23_1=self.Lambda23_1, Lambda23_2=self.Lambda23_2, Lambda32_1=self.Lambda32_1, Lambda32_2=self.Lambda32_2,
 		  Sigma23_1=self.Sigma23_1, Sigma23_2=self.Sigma23_2, Sigma32_1=self.Sigma32_1, Sigma32_2=self.Sigma32_2,
@@ -322,112 +313,56 @@ class pyEFPE:
 
 		#################### Computation of the necessary modes ####################
 
-		#if a harmonic_array was provided, set the necessary modes from it
+		#compute y, e2 and DJ2 at the nodes of the Runge-Kutta solution
+		ys, e2s, DJ2s = self.sol(self.sol.all_ts, idxs=[0, 1, 4])
+		e2s = np.maximum(e2s, 0)
+		
+		#update MSA to compute precesion average value of dchi
+		self.MSA.update(ys, DJ2s)
+
+		#if a harmonic_array was provided, have its harmonics necessary at all nodes
 		if self.harmonic_array is not None:
 		
-			#extract the ps from harmonic_array
-			ps = self.harmonic_array[:,2]
-			
-			#extract the mode indices
+			#mark the (l,m,p) harmonics of harmonic_array as necessary at all nodes
 			index_map = {tuple(mode): i for i, mode in enumerate(self.mode_array)}
-			mode_idxs = np.array([index_map[tuple(mode)] for mode in self.harmonic_array[:,:2]])
-		
-			#have the user-specified harmonics active at all times
-			N_interp_segments = len(self.sol.ts)
-			self.necessary_multipole_idxs = np.tile(mode_idxs, N_interp_segments)
-			self.necessary_ps = np.tile(ps, N_interp_segments)
-			self.mode_interp_idx = np.repeat(np.arange(N_interp_segments), len(ps))
+			mode_idxs = [index_map[tuple(mode)] for mode in self.harmonic_array[:,:2]]
+			ps_nodes = np.unique(self.harmonic_array[:,2])
+			needed = np.zeros((len(ys), len(self.mode_array), len(ps_nodes)), dtype=bool)
+			needed[:, mode_idxs, np.searchsorted(ps_nodes, self.harmonic_array[:,2])] = True
 
-		#Otherwise, finf the necessary modes as a function of time
+			#compute the Fourier modes of these ps at the nodes, with shape (len(sol.all_ts), len(mode_array), len(ps_nodes))
+			Nlm_p_nodes = np.swapaxes(analytical_Nlm_p(np.broadcast_to(ps_nodes, (len(ys), len(ps_nodes))), e2s[:,None], ys[:,None], self.MSA.nu, self.MSA.dmu, dchi=self.MSA.dchi_prec_avg[:,None], mode_array=self.mode_array, pn_amplitude_order=params['pn_amplitude_order']), 0, 1)
+
+		#Otherwise, find the necessary modes at each node of the Runge-Kutta solution
 		else:
 
-			#compute the necessary modes at each segment of the interpolant
-			self.necessary_multipole_idxs, self.necessary_ps, self.mode_interp_idx = [], [], []
-			pmin, pmax = -params['Amplitude_pmax'], params['Amplitude_pmax']
-			mmin, mmax = np.amin(self.mode_array[:,1]), np.amax(self.mode_array[:,1])
-			
-			#check in what interpolant segments we actually have to compute necessary modes, fixing the start to make things fit
-			i_interp_check_0 = len(self.sol.ts)%params['NecessaryModes_UpdatePeriod']
-			i_interp_check = np.arange(i_interp_check_0, len(self.sol.ts)+1, params['NecessaryModes_UpdatePeriod'])
-			if i_interp_check_0 != 0: i_interp_check = np.append(0, i_interp_check)
+			#the range of p needed is largest at the start, where the eccentricity is largest, so find the necessary modes there among |p|<=Amplitude_pmax
+			ps_start, needed_start, _ = Fourier_modes_needed(e2s[:1], ys[:1], self.MSA.nu, self.MSA.dmu, dchi=self.MSA.dchi_prec_avg[:1], tol=params['Amplitude_tol'], pmin=-params['Amplitude_pmax'], pmax=params['Amplitude_pmax'], mode_array=self.mode_array, pn_amplitude_order=params['pn_amplitude_order'])
+			ps_start = ps_start[np.any(needed_start[0], axis=0)]
+			pmin = -1 + min(np.amin(ps_start), np.amin(self.mode_array[:,1]))
+			pmax =  1 + max(np.amax(ps_start), np.amax(self.mode_array[:,1]))
 
-			#extract the required y, e2 and DJ2
-			ys, e2s, DJ2s = self.sol.ys[0][np.ix_(i_interp_check[:-1],[0,1,4])].T
-			e2s = np.maximum(e2s, 0)
-			
-			#update MSA to compute precesion average value of dchi
-			self.MSA.update(ys, DJ2s)
-			
-			#Loop over initial squared eccentricity and PN parameter at each segment, saving the modes selected there
-			seg_modes_sets = []
-			for y, e2, dchi_prec_avg in zip(ys, e2s, self.MSA.dchi_prec_avg):
+			#find the necessary modes at every node in this range of p, keeping the Fourier modes to interpolate them
+			ps_nodes, needed, Nlm_p_nodes = Fourier_modes_needed(e2s, ys, self.MSA.nu, self.MSA.dmu, dchi=self.MSA.dchi_prec_avg, tol=params['Amplitude_tol'], pmin=pmin, pmax=pmax, mode_array=self.mode_array, pn_amplitude_order=params['pn_amplitude_order'])
 
-				#obtain necessary modes [l,|m|,p] of N^{l m}_p that have to be taken into account
-				mode_idxs, ps = Fourier_modes_needed(e2, y, self.MSA.nu, self.MSA.dmu, dchi=dchi_prec_avg, tol=params['Amplitude_tol'], pmin=pmin, pmax=pmax, mode_array=self.mode_array, pn_amplitude_order=self.params['pn_amplitude_order'])
-
-				#update the pmin and pmax estimates, since e2 will be (generally) decreasing
-				pmin = -1 + min(np.amin(ps), mmin)
-				pmax =  1 + max(np.amax(ps), mmax)
-
-				#save the modes selected at this segment as a set of tuples (mode_idx, p)
-				seg_modes_sets.append(set(zip(mode_idxs.tolist(), ps.tolist())))
-
-			#Since a mode may only be found to be important when we check the next segment, choose the modes to be the union of the modes selected at each segment and the next one
-			n_seg = len(seg_modes_sets)
-			for i_seg in range(n_seg):
-
-				#extract the intepolant indices in this segment
-				i_interp_0, i_interp_f = i_interp_check[i_seg], i_interp_check[i_seg+1]
-
-				#compute the set of modes as the union between the current and next sets
-				if i_seg+1 < n_seg: seg_mode_set = seg_modes_sets[i_seg] | seg_modes_sets[i_seg+1]
-				else:               seg_mode_set = seg_modes_sets[i_seg]
-
-				#convert set of tuples to two lists
-				mode_idxs, ps = map(list, zip(*seg_mode_set))
-
-				#save |m| and p on lists
-				n_repeat = i_interp_f - i_interp_0
-				self.necessary_multipole_idxs += n_repeat*mode_idxs
-				self.necessary_ps             += n_repeat*ps
-
-				#save the RK interpolant each mode is in
-				self.mode_interp_idx += np.repeat(np.arange(i_interp_0, i_interp_f), len(ps)).tolist()
+		#a mode is necessary in a segment of the interpolant if it is necessary at either of its nodes
+		seg_needed = needed[:-1] | needed[1:]
+		self.mode_interp_idx, self.necessary_multipole_idxs, idxs_ps = np.nonzero(seg_needed)
+		self.necessary_ps = ps_nodes[idxs_ps]
 
 		#save stuff as numpy int64 arrays (required by my_cgroup_idxs_by_vals)
 		self.necessary_multipole_idxs = np.asarray(self.necessary_multipole_idxs, dtype=np.int64)
 		self.necessary_ps = np.asarray(self.necessary_ps, dtype=np.int64)
 		self.mode_interp_idx  = np.asarray(self.mode_interp_idx, dtype=np.int64)
 
-		####################### Interpolation of the phases #######################
+		#group the interpolants by (l,m) mode, keeping only the modes that have some, and sort those of each mode by p and then by RK segment,
+		#so that the interpolants of each harmonic are contiguous and in time order
+		self.interp_idxs_by_mode = {im: im_idxs[np.lexsort((self.mode_interp_idx[im_idxs], self.necessary_ps[im_idxs]))] for im, im_idxs in enumerate(my_cgroup_idxs_by_vals(self.necessary_multipole_idxs)) if (len(im_idxs)>0)}
 
-		#compute m for each mode
-		mraws = self.mode_array[self.necessary_multipole_idxs,1]
+		############### Interpolation of the phases and stationary times ###############
 
-		#make sure that the phase p\lambda + (m - p)\delta\lambda is positive by doing [p,m]->[-p,-m]
-		ms = np.where(self.necessary_ps>=0, mraws, -mraws)
-		pabs = np.abs(self.necessary_ps)
-		
-		#compute the interpolant of the phase of each mode: p\lambda + (m - p)\delta\lambda
-		ms_pabs = ms - pabs
-
-		#compute the interpolants of phase and the first two derivatives
-		self.mode_phases_y0 = []
-		self.mode_phases_Qs = []
-		for der in range(3):
-			#compute constant part for each mode
-			self.mode_phases_y0.append(pabs*self.sol.ys[der][self.mode_interp_idx,2] + ms_pabs*self.sol.ys[der][self.mode_interp_idx,3])
-			#compute polynomial part for each mode
-			self.mode_phases_Qs.append(pabs[:,np.newaxis]*self.sol.Qs[der][self.mode_interp_idx,2] + ms_pabs[:,np.newaxis]*self.sol.Qs[der][self.mode_interp_idx,3])
-
-		####################### Interpolation of the SPA times #######################
-		
-		#put the initial and final frequencies (\omega=2*pi*f) of the time interpolant in arrays
-		self.ts_interp_w0 = self.mode_phases_y0[1]
-		self.ts_interp_wf = self.ts_interp_w0 + np.sum(self.mode_phases_Qs[1], axis=-1)
-
-		#compute the matrix of the interpolant for stationary time t(f)
-		self.ts_interp_Q = series_reversion(self.mode_phases_Qs[1], order=params['Series_Reversion_Order'])
+		#interpolate the phases of the harmonics and the stationary times t(f), which are used in the frequency domain
+		self.interpolate_stationary_times(seg_needed)
 
 		################################# Amplitudes #################################
 		
@@ -435,8 +370,8 @@ class pyEFPE:
 		if params['Interpolate_Amplitudes']:
 			#set up the interpolation of precesion amplitudes
 			self.interpolate_Apc_prec()
-			#set up the interpolation of Fourier Mode Amplitudes
-			self.interpolate_Nlm_p()
+			#set up the interpolation of Fourier Mode Amplitudes from their values at the nodes
+			self.interpolate_Nlm_p(ps_nodes, Nlm_p_nodes, seg_needed, (1 - e2s)*np.square(ys))
 			self.compute_Nlm_p = self.compute_Nlm_p_interpolated
 		#otherwise, use exact amplitudes
 		else:
@@ -507,7 +442,8 @@ class pyEFPE:
 		return params
 
 	#method to resolve the time grid of the time-domain waveform methods from either an array of times or a time spacing delta_t
-	#returns the full time array, the indexes of the times inside the simulated range and the corresponding valid times
+	#returns the full time array, the indexes of the times inside the simulated range, the corresponding valid times,
+	#the index of the first valid time of each RK segment and \lambda and \delta\lambda at the valid times
 	def _resolve_time_grid(self, times, delta_t):
 
 		#if no time-array is given, create it
@@ -524,34 +460,106 @@ class pyEFPE:
 			#find valid times (i.e. where the system has been simulated)
 			i_valid = np.nonzero((times>=self.sol.all_ts[0]) & (times<=self.sol.all_ts[-1]))[0]
 			valid_times = times[i_valid]
+			#the valid times are assigned to RK segments using a sorted search, so they have to be sorted
+			if np.any(valid_times[1:]<valid_times[:-1]): raise ValueError("The array of times has to be sorted")
 
-		return times, i_valid, valid_times
+		#index of the first valid time of each RK segment, with the valid times at t_end in the last one
+		i_seg = np.searchsorted(valid_times, self.sol.all_ts, side='left')
+		i_seg[-1] = len(valid_times)
 
-	#function to compute stationary times given an input array of frequencies (see Eq.(46) of arXiv:1801.08542)
-	def stationary_times(self, freqs, rtol=1e-12, max_iter=3):
-		
-		#compute the omega associated with these frequencies
-		ws = 2*np.pi*np.asarray(freqs, dtype=float)
+		#compute \lambda and \delta\lambda at the valid times
+		valid_l, valid_dl = self.sol(valid_times, idxs=[2,3])
 
-		#check in which interpolant of the different modes these ws are in
-		f_idxs, interp_idxs = sorted_vals_in_intervals(ws, self.ts_interp_w0, self.ts_interp_wf)
+		return times, i_valid, valid_times, i_seg, valid_l, valid_dl
+
+	#generator over the (l,m) modes with valid times, given the index i_seg of the first valid time of each RK segment, yielding for each its index im, its interpolants
+	#(sorted by p and then by RK segment), l, m and the range i0 <= i < i1 of its valid times, from the first to the last RK segment of its interpolants
+	def _valid_times_by_mode(self, i_seg):
+
+		#loop over the (l,m) modes with interpolants
+		for im, im_idxs in self.interp_idxs_by_mode.items():
+
+			#range of valid times of this mode, from the first to the last RK segment of its interpolants
+			segs = self.mode_interp_idx[im_idxs]
+			i0, i1 = i_seg[np.amin(segs)], i_seg[np.amax(segs)+1]
+
+			#yield it if there are valid times in this range
+			if (i1>i0): yield im, im_idxs, *self.mode_array[im], i0, i1
+
+	#generator over the harmonics p of a (l,m) mode, given its interpolants im_idxs (sorted by p and then by RK segment) and the index i_seg of the first valid time
+	#of each RK segment, yielding p and, for its valid times, their indexes and the interpolant each of them is in (the harmonics without valid times are skipped)
+	def _valid_times_by_harmonic(self, i_seg, im_idxs):
+
+		#compute the p of the interpolants of this mode
+		ps = self.necessary_ps[im_idxs]
+
+		#loop over p, whose interpolants are the slices j0 <= j < j1 of equal p (sorted by RK segment)
+		for j0, j1 in equal_value_slices(ps):
+
+			#the valid times of RK segment n have indexes i_seg[n] <= i < i_seg[n+1], so concatenate these ranges for the RK segments of the interpolants of this harmonic
+			segs = self.mode_interp_idx[im_idxs[j0:j1]]
+			t_idxs, interp_idxs = concatenated_ranges(i_seg[segs], i_seg[segs+1], im_idxs[j0:j1])
+
+			#yield them if this harmonic has valid times
+			if len(t_idxs)>0: yield ps[j0], t_idxs, interp_idxs
+
+	#method to interpolate, in the RK segments where each harmonic is necessary (seg_needed), its phase p\lambda + (m - p)\delta\lambda and the first two derivatives,
+	#and from them the stationary times t(\omega) and the tables used to refine them with Newton-Raphson, which are used in the frequency domain
+	def interpolate_stationary_times(self, seg_needed):
+
+		#compute m for each mode
+		mraws = self.mode_array[self.necessary_multipole_idxs,1]
+
+		#make sure that the phase p\lambda + (m - p)\delta\lambda is positive by doing [p,m]->[-p,-m]
+		ms = np.where(self.necessary_ps>=0, mraws, -mraws)
+		pabs = np.abs(self.necessary_ps)
 		
-		#handle the case where there are no stationary times
-		if len(f_idxs)==0:
-			warnings.warn("Waveform has no stationary times for params=%s and freqs=%s"%(self.params, freqs), UserWarning, stacklevel=2)
-			return np.array([]), np.array([]), np.array([]), np.array([]), np.array([])
-		
+		#compute the interpolant of the phase of each mode: p\lambda + (m - p)\delta\lambda
+		ms_pabs = ms - pabs
+
+		#compute the interpolants of phase and the first two derivatives
+		self.mode_phases_y0 = []
+		self.mode_phases_Qs = []
+		for der in range(3):
+			#compute constant part for each mode
+			self.mode_phases_y0.append(pabs*self.sol.ys[der][self.mode_interp_idx,2] + ms_pabs*self.sol.ys[der][self.mode_interp_idx,3])
+			#compute polynomial part for each mode
+			self.mode_phases_Qs.append(pabs[:,np.newaxis]*self.sol.Qs[der][self.mode_interp_idx,2] + ms_pabs[:,np.newaxis]*self.sol.Qs[der][self.mode_interp_idx,3])
+
+		#put the initial and final frequencies (\omega=2*pi*f) of the time interpolant in arrays
+		self.ts_interp_w0 = self.mode_phases_y0[1].copy()
+		self.ts_interp_wf = self.ts_interp_w0 + np.sum(self.mode_phases_Qs[1], axis=-1)
+
+		#the evolution starts at the orbital frequency f0_orb, so the harmonics start at p*2*pi*f0_orb + (m - p)*D(delta lambda), without the round-off of D(lambda)
+		i_start = (self.mode_interp_idx==0)
+		self.ts_interp_w0[i_start] = 2*np.pi*(pabs[i_start]*self.f0_orb) + ms_pabs[i_start]*self.sol.ys[1][0,3]
+
+		#set wf of each interpolant to w0 of the next one of the same mode, so that round-off does not make a frequency at the boundary count twice or not at all
+		#for this, find the index of each (segment, mode, p) with seg_needed in the arrays of necessary modes, and the modes necessary in consecutive segments
+		entry_idxs = np.cumsum(seg_needed).reshape(seg_needed.shape) - 1
+		consecutive = seg_needed[:-1] & seg_needed[1:]
+		self.ts_interp_wf[entry_idxs[:-1][consecutive]] = self.ts_interp_w0[entry_idxs[1:][consecutive]]
+
+		#compute the matrix of the interpolant for stationary time t(f)
+		self.ts_interp_Q = series_reversion(self.mode_phases_Qs[1], order=self.params['Series_Reversion_Order'])
+
+		#compute the step h of the RK segment of each interpolant, which converts x = (t - t_n)/h into a time
+		self.hs_mode_interp = self.sol.hs[self.mode_interp_idx]
+
+		#compute the coefficients of the polynomials d\omega/dx = h d\omega/dt, used in the Newton-Raphson iterations
+		self.dw_dxs_Q = self.mode_phases_Qs[2]*self.hs_mode_interp[:,None]
+		self.dw_dxs_y = self.mode_phases_y0[2]*self.hs_mode_interp
+
+	#function to compute the stationary times, SPA phases and SPA time scales of the pairs of indexes f_idxs of the angular frequencies ws and interp_idxs of the interpolants (see Eq.(46) of arXiv:1801.08542)
+	def stationary_times(self, ws, f_idxs, interp_idxs, rtol=1e-12, max_iter=3):
+
 		#we will need the ws at the f_idxs
 		ws = ws[f_idxs]
 
-		#compute the x = (t - t0)/h of the t interpolant
-		dws = ws - self.ts_interp_w0[interp_idxs]
+		#compute the x = (t - t0)/h of the t interpolant, measuring omega from the value of its polynomial at x=0
+		dws = ws - self.mode_phases_y0[1][interp_idxs]
 		xs = poly_eval_from_Q_y(dws, self.ts_interp_Q, rows=interp_idxs)
 		
-		#initialize coefficients of polynomials to compute dws/dxs
-		hs_mode_interp = self.sol.hs[self.mode_interp_idx]
-		dw_dxs_Q = self.mode_phases_Qs[2]*hs_mode_interp[:,None]
-		dw_dxs_y = self.mode_phases_y0[2]*hs_mode_interp
 		#perform iterations of Newton-Rhapson until desired tolerance is reached
 		idxs_update = np.ones(len(xs), dtype=bool)
 		for iNewt in range(max_iter):
@@ -567,7 +575,7 @@ class pyEFPE:
 			dws_x = poly_eval_from_Q_y(x_u, self.mode_phases_Qs[1], rows=interp_idxs_u)
 
 			#compute the approximate d\omega/dx
-			dw_dxs = poly_eval_from_Q_y(x_u, dw_dxs_Q, y=dw_dxs_y, rows=interp_idxs_u)
+			dw_dxs = poly_eval_from_Q_y(x_u, self.dw_dxs_Q, y=self.dw_dxs_y, rows=interp_idxs_u)
 			
 			#compute difference between target \omega and \omega(x)
 			delta_ws = dws[idxs_update] - dws_x
@@ -579,7 +587,7 @@ class pyEFPE:
 			idxs_update[idxs_update] = (np.abs(delta_ws) > np.abs(rtol*ws[idxs_update]))
 			
 		#now compute the corresponding stationary times
-		t_SPA = self.sol.ts[self.mode_interp_idx][interp_idxs] + hs_mode_interp[interp_idxs]*xs
+		t_SPA = self.sol.ts[self.mode_interp_idx[interp_idxs]] + self.hs_mode_interp[interp_idxs]*xs
 		
 		#compute the stationary phase psi_SPA
 		psi_SPA = poly_eval_from_Q_y(xs, self.mode_phases_Qs[0], y=self.mode_phases_y0[0], rows=interp_idxs)
@@ -616,8 +624,8 @@ class pyEFPE:
 		#otherwise compute the full Euler angles
 		else:
 
-			#compute the average Euler angles and y, e at the input times
-			y, e2, DJ2, bpsip, phiz, zeta = self.sol(times, idxs=[0,1,4,5,6,7])
+			#compute the average Euler angles, y and DJ2 at the input times
+			y, DJ2, bpsip, phiz, zeta = self.sol(times, idxs=[0,4,5,6,7])
 
 			#compute precession Euler angles
 			self.MSA.update(y, DJ2)
@@ -660,21 +668,15 @@ class pyEFPE:
 		#compute how much (bpsip + phiz) varies in each interpolation region
 		Delta_Euler = np.sum(Euler_Qs, axis=-1)
 
-		#loop over interpolants and find how many points we need to put on each one. We always take the first point, to be as safe as possible.
-		dEuler, idxs_dEuler = [], []
-		for i_interp in range(len(self.sol.ts)):
-
-			#compute the values of (psi + phiz) in which we are going to interpolate the precession amplitudes
-			dEuler += np.arange(0, Delta_Euler[i_interp], self.dEuler_interp).tolist()
-			
-			#put the interpolant index of these angles also in an array
-			idxs_dEuler += (len(dEuler) - len(idxs_dEuler))*[i_interp,]
+		#put the points of each interpolant where (bpsip + phiz) has increased from its start by n_steps*dEuler_interp < Delta_Euler (always taking the first point, to be as safe as possible), and find the interpolant of each
+		n_steps, idxs_dEuler = concatenated_ranges(np.zeros(len(Delta_Euler), dtype=int), np.ceil(Delta_Euler/self.dEuler_interp).astype(int))
+		dEuler = n_steps*self.dEuler_interp
 		
 		#compute the interpolation times corresponding to the (dbpsip + dphiz)
 		prec_interp_xs = np.einsum('ij,ji->i',t_dEuler_Qs[idxs_dEuler], power_range(dEuler, t_dEuler_Qs.shape[-1]))
 		#if x>=1, it is outside it's interpolation region and we neglect it
 		idxs_xs_l_1 = (prec_interp_xs<1)
-		idxs_dEuler = np.array(idxs_dEuler)[idxs_xs_l_1]
+		idxs_dEuler = idxs_dEuler[idxs_xs_l_1]
 		#reconstruct time from x
 		self.prec_interp_ts = self.sol.ts[idxs_dEuler] + self.sol.hs[idxs_dEuler]*prec_interp_xs[idxs_xs_l_1]
 
@@ -692,11 +694,10 @@ class pyEFPE:
 
 		#Interpolate the precession amplitudes with m>=0, the ones with m<0 can be obtained from \mathsf{A}^{+,\times}_{l,-m} = (-1)^l conj(\mathsf{A}^{+,\times}_{l, m})
 		self.Apc_prec_cspline = []
-		unique_necessary_multipole_idxs = np.unique(self.necessary_multipole_idxs)
 		for im, mode in enumerate(self.mode_array):
 
 			#if the mode is used, interpolate it for all available times. The time range for each could be taylored, taking into account SUA time-shifts.
-			if im in unique_necessary_multipole_idxs:
+			if im in self.interp_idxs_by_mode:
 				#compute precession amplitude for this mode
 				Apc_prec_interp_im = np.tensordot(self.Wigner.D(*mode), self.Apc_projs[im], axes=(0, 0))
 				#compute a cubic spline for this mode
@@ -721,54 +722,6 @@ class pyEFPE:
 			Apc_prec_im[m_neg_idxs] = apply_negative_m_symmetry(Apc_prec_im[m_neg_idxs], self.mode_array[im,0])
 
 		return Apc_prec_im
-
-	#function to compute the precession amplitudes
-	def compute_Apc_prec(self, times, multipole_idxs, ps, SUA_kmax=0, T_SPA=None, ak_SUA=None):
-		
-		#Initialize the precession amplitudes with zeros
-		Apc_prec = np.zeros((len(times),2), dtype=np.complex128)
-		
-		#Find where p is negative
-		p_neg_idxs = (ps < 0)
-		
-		#group by multipole_idxs
-		grouped_idxs = my_cgroup_idxs_by_vals(multipole_idxs)
-
-		#loop over modes
-		for im, im_idxs in enumerate(grouped_idxs):
-			
-			#if there are any, compute corresponding amplitudes
-			if len(im_idxs)>0:
-
-				#Track the points that correspond to negative m modes
-				m_neg_idxs = np.nonzero(p_neg_idxs[im_idxs])[0]
-				
-				#case without SUA
-				if SUA_kmax==0:
-					
-					#just compute raw Apc amplitudes
-					Apc_prec[im_idxs] = self.raw_Apc_prec_im(times[im_idxs], im, m_neg_idxs)
-
-				#case with SUA
-				else:
-
-					#initialize Amplitudes with value at central stencil point
-					t_im = times[im_idxs]
-					Apc_prec_im = ak_SUA[0]*self.raw_Apc_prec_im(t_im, im, m_neg_idxs)
-
-					#select relevant SPA time-scale for this mode
-					T_SPA_im = T_SPA[im_idxs]
-
-					#Add the values at the other stencil points
-					for k_SUA in range(1, 1 + SUA_kmax):
-						
-						#Compute raw Amplitude at symetric stencil points, multiply them by SUA weight and add to total
-						Apc_prec_im += ak_SUA[k_SUA]*(self.raw_Apc_prec_im(t_im + k_SUA*T_SPA_im, im, m_neg_idxs) + self.raw_Apc_prec_im(t_im - k_SUA*T_SPA_im, im, m_neg_idxs))
-
-					#save the amplitudes of this mode in the main array
-					Apc_prec[im_idxs] = Apc_prec_im
-				
-		return Apc_prec
 
 	#function to compute the exact Fourier Mode Amplitudes
 	def compute_Nlm_p_exact(self, times, interp_idxs):
@@ -804,125 +757,99 @@ class pyEFPE:
 		#Add the factor (M\omega)^{2/3} = (1-e^2)*y^2, and return the Fourier mode amplitudes
 		return (1 - e2s)*np.square(ys)*Nlm_p
 		
-	#method to interpolate Fourier mode amplitudes
-	def interpolate_Nlm_p(self,):
+	#method to interpolate Fourier mode amplitudes from their values Nlm_p_nodes, of shape (len(sol.all_ts), len(mode_array), len(ps)), at the nodes of the Runge-Kutta solution, in the segments where seg_needed is True
+	def interpolate_Nlm_p(self, ps, Nlm_p_nodes, seg_needed, omega_factor):
 
-		#compute full time array
-		all_interp_ts = np.linspace(self.sol.all_ts[:-1], self.sol.all_ts[1:], num=self.params['Extra_interp_points_Nlm_p']+1, endpoint=False, axis=1)
-		all_interp_ts = np.append(all_interp_ts.flatten(), self.sol.all_ts[-1])
+		#find the (l,m,p) modes that are necessary in some segment, and extract their values at the nodes, applying the (M\omega)^{2/3} = (1-e^2)*y^2 factor
+		used = np.any(seg_needed, axis=0)
+		Nlm_p = omega_factor[:,None]*Nlm_p_nodes[:, used]
 
-		#compute y, e2 and DJ2 at these times
-		ys, e2s, DJ2s = self.sol(all_interp_ts, idxs=[0, 1, 4])
-		e2s = np.maximum(e2s, 0)
-		
-		#update MSA to compute precesion average value of dchi
-		self.MSA.update(ys, DJ2s)
-		
-		#compute factor (M\omega)^{2/3} = (1-e^2)*y^2
-		omega_factor = (1 - e2s)*np.square(ys)
-		
-		#find the unique values of p that contribute to the amplitude
-		self.unique_ps, unique_ps_idxs = np.unique(self.necessary_ps, return_inverse=True)
+		#Negative p modes are actually negative m modes, and N^{l -m}_p = (-1)^l (N^{l m}_{-p})^{*}
+		lm_idxs, p_idxs = np.nonzero(used)
+		for i_lmp in np.nonzero(ps[p_idxs]<0)[0]:
+			Nlm_p[:,i_lmp] = apply_negative_m_symmetry(Nlm_p[:,i_lmp], self.mode_array[lm_idxs[i_lmp],0])
 
-		#loop over each unique value of p
-		self.Nlm_p_csplines = []
-		self.interp_idx_to_Nlm_p_idx = np.zeros_like(self.necessary_ps)
-		Nlm_p_idx = 0
-		for i_p, p in enumerate(self.unique_ps):
+		#compute the cubic spline through the nodes as a polynomial in t - t_n in each segment, and keep the segments where each mode is necessary
+		Nlm_p_y0, Nlm_p_Q = construct_CubicSpline_polynomial(self.sol.all_ts, Nlm_p)
+		self.Nlm_p_y0 = Nlm_p_y0[seg_needed[:,used]]
+		self.Nlm_p_Q = Nlm_p_Q[seg_needed[:,used]]
 
-			#compute the RK indices at which this value of p is present
-			interp_idxs_p = np.nonzero(unique_ps_idxs == i_p)[0]
-			Nlm_p_RK_idxs_p = self.mode_interp_idx[interp_idxs_p]
-			
-			#find the start and end time for this p
-			idx_t0_p, idx_tf_p = np.searchsorted(all_interp_ts, [self.sol.all_ts[Nlm_p_RK_idxs_p[0]], self.sol.all_ts[Nlm_p_RK_idxs_p[-1]+1]], side='left')
-			
-			#padd it just to be sure
-			idx_t0_p = max(idx_t0_p - 1, 0)
-			idx_tf_p = min(idx_tf_p + 2, len(all_interp_ts))
-
-			#select the times considered
-			interp_ts_p = all_interp_ts[idx_t0_p:idx_tf_p]
-
-			#find the lm modes that happen in this p
-			unique_lm_idxs, unique_lm_idxs_idxs = np.unique(self.necessary_multipole_idxs[interp_idxs_p], return_inverse=True)
-			unique_lm_modes = self.mode_array[unique_lm_idxs]
-			
-			#compute the Fourier mode amplitudes to be interpolated, applying the (M\omega)^{2/3} factor
-			Nlm_p_interp = omega_factor[None,idx_t0_p:idx_tf_p]*analytical_Nlm_p(np.full(idx_tf_p - idx_t0_p, p, dtype=int), e2s[idx_t0_p:idx_tf_p], ys[idx_t0_p:idx_tf_p], self.MSA.nu, self.MSA.dmu, dchi=self.MSA.dchi_prec_avg[idx_t0_p:idx_tf_p], mode_array=unique_lm_modes, pn_amplitude_order=self.params['pn_amplitude_order'])
-
-			#loop over lm mode indexes
-			for i_lm_idx, Nlm_p_interp_i_lm in enumerate(Nlm_p_interp):
-
-				#Negative p modes are actually negative m modes, and N^{l -m}_p = (-1)^l (N^{l m}_{-p})^{*}
-				if p<0: Nlm_p_interp_i_lm = apply_negative_m_symmetry(Nlm_p_interp_i_lm, unique_lm_modes[i_lm_idx,0])
-
-				#compute the RK indices at which this lm mode is present
-				interp_idxs_lm = (unique_lm_idxs_idxs == i_lm_idx)
-				Nlm_p_RK_idxs_lm = Nlm_p_RK_idxs_p[interp_idxs_lm]
-
-				#find the start and end time for this lm mode
-				idx_t0_lm, idx_tf_lm = np.searchsorted(interp_ts_p, [self.sol.all_ts[Nlm_p_RK_idxs_lm[0]], self.sol.all_ts[Nlm_p_RK_idxs_lm[-1]+1]], side='left')
-
-				#padd it just to be sure
-				idx_t0_lm = max(idx_t0_lm - 1, 0)
-				idx_tf_lm = min(idx_tf_lm + 2, len(interp_ts_p))
-
-				#create cubic splines
-				self.Nlm_p_csplines.append(CubicSpline(interp_ts_p[idx_t0_lm:idx_tf_lm], Nlm_p_interp_i_lm[idx_t0_lm:idx_tf_lm], axis=0))
-			
-				#save the interp idxs that correspond to this spline
-				self.interp_idx_to_Nlm_p_idx[interp_idxs_p[interp_idxs_lm]] = Nlm_p_idx
-				
-				#update the index of the next spline
-				Nlm_p_idx += 1
-			
 	#function to compute the interpolated Fourier mode amplitudes
 	def compute_Nlm_p_interpolated(self, times, interp_idxs):
 
-		#initialize Fourier Mode amplitudes
-		Nlm_p = np.zeros(len(times), dtype=np.complex128)
+		#evaluate the polynomials at t - t_n of the input times
+		return poly_eval_from_Q_y(times - self.sol.ts[self.mode_interp_idx[interp_idxs]], self.Nlm_p_Q, y=self.Nlm_p_y0, rows=interp_idxs)
 
-		#extract the modes being requested
-		Nlm_p_idxs = self.interp_idx_to_Nlm_p_idx[interp_idxs]
+	#function to compute the amplitudes using the SUA for the (l,m) mode im, at its stationary times in the interpolants interp_idxs with SPA time scales T_SPA
+	def SUA_Amplitudes(self, times, im, interp_idxs, T_SPA):
 
-		#group by Nlm_p_idxs
-		grouped_idxs = my_cgroup_idxs_by_vals(Nlm_p_idxs)
-		
-		#loop over each different spline
-		for iNlm_p, idxs in enumerate(grouped_idxs):
+		#find the points that correspond to negative m modes, which are those with p<0
+		m_neg = (self.necessary_ps[interp_idxs] < 0)
 
-			#compute the interpolated amplitudes associated with this mode
-			if len(idxs)>0: Nlm_p[idxs] = self.Nlm_p_csplines[iNlm_p](times[idxs])
-	
-		return Nlm_p
+		#compute the times for which the stencil points are in range and therefore we can do SUA, and the others, where we do SPA
+		can_SUA = ((times - self.params['SUA_kmax']*T_SPA) >= self.sol.all_ts[0]) & ((times + self.params['SUA_kmax']*T_SPA) <= self.sol.all_ts[-1])
+		iSUA = np.nonzero(can_SUA)[0]
+		iSPA = np.nonzero(~can_SUA)[0]
 
-	#function to compute the amplitudes using the SUA
-	def SUA_Amplitudes(self, times, interp_idxs, T_SPA):
-		
-		#compute the Fourier mode amplitudes. We do not SUA these since from Eqs.(18,19,34) of 1408.5158, they are 1.5PN order corrections, while Wigner-SUA are 0.5PN
-		Nlm_p = self.compute_Nlm_p(times, interp_idxs)
-		
-		#compute the times for which the stencil points are in range and therefore we can do SUA
-		iSUA = ((times - self.params['SUA_kmax']*T_SPA) >=  self.sol.all_ts[0]) & ((times + self.params['SUA_kmax']*T_SPA) <=  self.sol.all_ts[-1])
-		
-		#initialize precession amplitudes
-		Apc_prec = np.zeros((len(times), 2), dtype=np.complex128)
+		#initialize the amplitudes, and where SUA times are out of range, do SPA with the raw Apc amplitudes
+		Apc_SUA_im = np.empty((len(times), 2), dtype=np.complex128)
+		Apc_SUA_im[iSPA] = self.raw_Apc_prec_im(times[iSPA], im, np.nonzero(m_neg[iSPA])[0])
 
-		#extract the modes being requested
-		multipole_idxs = self.necessary_multipole_idxs[interp_idxs]
-		ps = self.necessary_ps[interp_idxs]
-		
-		#When SUA times are out of range, we do SPA
-		iSPA = np.nonzero(np.logical_not(iSUA))[0]
-		if len(iSPA)>0: Apc_prec[iSPA] = self.compute_Apc_prec(times[iSPA], multipole_idxs[iSPA], ps[iSPA], SUA_kmax=0)
-		
-		#Compute SUA'd precession amplitudes
-		Apc_prec[iSUA] = self.compute_Apc_prec(times[iSUA], multipole_idxs[iSUA], ps[iSUA], SUA_kmax=self.params['SUA_kmax'], ak_SUA=self.ak_SUA, T_SPA=T_SPA[iSUA])
+		#select the times, SPA time scales and negative m points of the SUA points
+		times_SUA = times[iSUA]
+		T_SPA_SUA = T_SPA[iSUA]
+		m_neg_idxs_SUA = np.nonzero(m_neg[iSUA])[0]
 
-		#return the SUA'd amplitudes
-		return Apc_prec*Nlm_p[:,np.newaxis]
-		
+		#initialize SUA Amplitudes with value at central stencil point
+		A_SUA = self.ak_SUA[0]*self.raw_Apc_prec_im(times_SUA, im, m_neg_idxs_SUA)
+
+		#Add the values at the other stencil points
+		for k_SUA in range(1, 1 + self.params['SUA_kmax']):
+			
+			#Compute raw Amplitude at symetric stencil points, multiply them by SUA weight and add to total
+			A_SUA += self.ak_SUA[k_SUA]*(self.raw_Apc_prec_im(times_SUA + k_SUA*T_SPA_SUA, im, m_neg_idxs_SUA) + self.raw_Apc_prec_im(times_SUA - k_SUA*T_SPA_SUA, im, m_neg_idxs_SUA))
+
+		#put the SUA amplitudes at their points, and free the arrays of the SUA points
+		Apc_SUA_im[iSUA] = A_SUA
+		del A_SUA, times_SUA, T_SPA_SUA
+
+		#multiply in place by the Fourier mode amplitudes. We do not SUA these since from Eqs.(18,19,34) of 1408.5158, they are 1.5PN order corrections, while Wigner-SUA are 0.5PN
+		Apc_SUA_im *= self.compute_Nlm_p(times, interp_idxs)[:,np.newaxis]
+
+		return Apc_SUA_im
+
+	#generator over the (l,m) modes with stationary times at a sorted input array of frequencies, yielding for each its index im and, for its pairs (frequency, interpolant)
+	#sorted by p, the indexes of the frequencies and interpolants, the stationary times, SPA phases, SPA time scales and SUA amplitudes (see Eq.(46) of arXiv:1801.08542)
+	def _stationary_points_by_mode(self, freqs):
+
+		#compute the omega associated with these frequencies, which have to be sorted to search for the frequencies of each interpolant
+		ws = 2*np.pi*np.asarray(freqs, dtype=float)
+		if np.any(np.isnan(ws)): raise ValueError("Input array of frequencies cannot contain NaNs")
+		if np.any(ws[1:] < ws[:-1]): raise ValueError("Input array of frequencies has to be sorted")
+
+		#the frequencies whose stationary times are in an interpolant are those in its interval [w0, wf), so find the index of the first frequency >= w0 and of the first one >= wf
+		i_0, i_f = np.searchsorted(ws, self.ts_interp_w0, side='left'), np.searchsorted(ws, self.ts_interp_wf, side='left')
+
+		#handle the case where there are no stationary times, warning the caller of generate_waveform or generate_modes
+		if np.all(i_f <= i_0): warnings.warn("Waveform has no stationary times for params=%s and freqs=%s"%(self.params, freqs), UserWarning, stacklevel=3)
+
+		#loop over the (l,m) modes with interpolants, which are sorted by p
+		for im, im_idxs in self.interp_idxs_by_mode.items():
+
+			#find the pairs (frequency, interpolant) of this mode, concatenating the ranges of frequencies of its interpolants, and skip it if there are none
+			f_idxs, interp_idxs = concatenated_ranges(i_0[im_idxs], i_f[im_idxs], im_idxs)
+			if len(f_idxs)==0: continue
+
+			#compute the stationary times, SPA phases and SPA time scales of the pairs, skipping this mode if no pair is left
+			f_idxs, interp_idxs, t_SPA, psi_SPA, T_SPA = self.stationary_times(ws, f_idxs, interp_idxs, rtol=self.params['SPA_Frequency_rtol'])
+			if len(f_idxs)==0: continue
+
+			#yield them with the SUA amplitudes at the stationary times
+			yield im, f_idxs, interp_idxs, t_SPA, psi_SPA, T_SPA, self.SUA_Amplitudes(t_SPA, im, interp_idxs, T_SPA)
+
+			#drop this generator's references to the arrays of this mode, so that they can be freed before the next mode is computed
+			del f_idxs, interp_idxs, t_SPA, psi_SPA, T_SPA
+
 	#function to compute the waveform h_{+,\times} polarizations given an input array of frequencies (see Eq.(46) of arXiv:1801.08542)
 	def generate_waveform(self, freqs):
 		"""
@@ -944,30 +871,38 @@ class pyEFPE:
 			- waveform[0, :] : plus polarization h_+(f)
 			- waveform[1, :] : cross polarization h_x(f)
 			If, for a given frequency, no stationary time within the simulated time [t_start, t_end] is found, the waveform at that frequency is zero.
+
+		Raises
+		------
+		ValueError
+			If `freqs` is not sorted or contains NaNs.
 		"""
-		#first compute the SPA related things
-		f_idxs, interp_idxs, t_SPA, psi_SPA, T_SPA = self.stationary_times(freqs, rtol=self.params['SPA_Frequency_rtol'])
+		#collect the frequency indexes and the waveform at the stationary times of each (l,m) mode
+		f_idxs_modes, waveform_ts_modes = [], []
+		for im, f_idxs, interp_idxs, t_SPA, psi_SPA, T_SPA, A_SUA in self._stationary_points_by_mode(freqs):
+
+			#compute waveform at each stationary time = T*exp(1j*\psi)*ASUA, with the SPA factor T*exp(1j*\psi) (Eq.(46c) of 1801.08542)
+			f_idxs_modes.append(f_idxs)
+			waveform_ts_modes.append((T_SPA*(np.cos(psi_SPA) + 1j*np.sin(psi_SPA)))[:,np.newaxis]*A_SUA)
+
+			#free the arrays of this mode before computing the next one
+			del interp_idxs, t_SPA, psi_SPA, T_SPA, A_SUA
+
+		#initialize array to store result of adding terms corresponding to the same frequency
+		waveform = np.zeros((2, len(freqs)), dtype=np.complex128)
 
 		#handle the case where there are no stationary times
-		if len(f_idxs)==0:
-			return np.zeros((2, len(freqs)), dtype=np.complex128)
-		
-		#compute SPA factor = T*exp(1j*\psi) (Eq.(46c) of 1801.08542)
-		SPA_fact    = T_SPA * (np.cos(psi_SPA) + 1j*np.sin(psi_SPA))
-		del psi_SPA
-		
-		#compute waveform at each stationary time = T*exp(1j*\psi)*ASUA (using Eq.(46) of 1801.08542)
-		waveform_ts = SPA_fact[:,np.newaxis]*self.SUA_Amplitudes(t_SPA, interp_idxs, T_SPA)
-		del SPA_fact, interp_idxs, t_SPA, T_SPA
-		
-		#initialize array to store result of adding terms corresponding to the same frequency
-		waveform = np.zeros((2, len(freqs)), dtype=waveform_ts.dtype)
-		
-		#add values of the waveform corresponding to the same frequency together. Since np.bincount only takes real 1D weights,
-		#transpose to have correct shape (2, frequencies) and conjugate to use standard Fourier transform definition
+		if len(f_idxs_modes)==0: return waveform
+
+		#concatenate the frequency indexes of all modes
+		f_idxs = np.concatenate(f_idxs_modes)
+		del f_idxs_modes
+
+		#add values of the waveform corresponding to the same frequency together. Since np.bincount only takes real 1D weights, concatenate the real and imaginary parts
+		#of each polarization of all modes, transpose to have correct shape (2, frequencies) and conjugate to use standard Fourier transform definition
 		for iw in range(len(waveform)):
-			waveform.real[iw] =  np.bincount(f_idxs, weights=waveform_ts.real[:,iw], minlength=len(freqs))
-			waveform.imag[iw] = -np.bincount(f_idxs, weights=waveform_ts.imag[:,iw], minlength=len(freqs))
+			waveform.real[iw] =  np.bincount(f_idxs, weights=np.concatenate([waveform_ts.real[:,iw] for waveform_ts in waveform_ts_modes]), minlength=len(freqs))
+			waveform.imag[iw] = -np.bincount(f_idxs, weights=np.concatenate([waveform_ts.imag[:,iw] for waveform_ts in waveform_ts_modes]), minlength=len(freqs))
 
 		#now return the result, multiplying by the h0 prefactor and the \sqrt{2\pi} coming from the SPA
 		return (((2*np.pi)**0.5)*self.h0_pref)*waveform
@@ -1012,71 +947,45 @@ class pyEFPE:
 				},
 				}
 			}
+
+		Raises
+		------
+		ValueError
+			If `freqs` is not sorted or contains NaNs.
 		"""
 
 		#initialize dictionary to store the result
 		result = {'freqs': freqs, 'modes': {}}
 
-		#first compute the SPA related things
-		f_idxs, interp_idxs, t_SPA, psi_SPA, T_SPA = self.stationary_times(freqs, rtol=self.params['SPA_Frequency_rtol'])
+		#loop over the (l,m) modes with stationary times, whose pairs (frequency, interpolant) are sorted by p
+		for im, f_idxs, interp_idxs, t_SPA, psi_SPA, T_SPA, A_SUA in self._stationary_points_by_mode(freqs):
 
-		#handle the case where there are no stationary times
-		if len(f_idxs)==0: return result
-		
-		#compute SPA factor = T*exp(1j*\psi) (Eq.(46c) of 1801.08542)
-		SPA_fact = T_SPA*(np.cos(psi_SPA) + 1j*np.sin(psi_SPA))
-		
-		#compute waveform at each stationary time = T*exp(1j*\psi)*ASUA (using Eq.(46) of 1801.08542)
-		A_SUA = self.SUA_Amplitudes(t_SPA, interp_idxs, T_SPA)
-		waveform_ts = SPA_fact[:,np.newaxis]*A_SUA
+			#compute waveform at each stationary time = T*exp(1j*\psi)*ASUA (Eq.(46) of 1801.08542), multiplied by the prefactor and conjugated to use standard Fourier transform definition
+			waveform_ts = (((2*np.pi)**0.5)*self.h0_pref)*np.conj((T_SPA*(np.cos(psi_SPA) + 1j*np.sin(psi_SPA)))[:,np.newaxis]*A_SUA)
 
-		#multiply waveform by correct prefactor, and conjugate to use standard Fourier transform definition
-		waveform_ts = (((2*np.pi)**0.5)*self.h0_pref)*np.conj(waveform_ts)
-		
-		#group by multipole_idxs
-		multipole_idxs = self.necessary_multipole_idxs[interp_idxs]
-		grouped_im_idxs = my_cgroup_idxs_by_vals(multipole_idxs)
-		
-		#loop over (l,m) modes
-		for im, im_idxs in enumerate(grouped_im_idxs):
-
-			#if there are no indexes for this mode, skip it
-			if len(im_idxs)==0: continue
-			
 			#extract l and m
 			l, m = self.mode_array[im]
 			
-			#compute the ps corresponding to this mode
-			ps = self.necessary_ps[interp_idxs[im_idxs]]
+			#compute the ps corresponding to the pairs of this mode, which are sorted by p
+			ps = self.necessary_ps[interp_idxs]
 
-			#minimum value of p
-			pmin = np.amin(ps)
+			#loop over p modes, whose pairs are the slices i0 <= i < i1 of equal p
+			for i0, i1 in equal_value_slices(ps):
 
-			#divide also by the value of p
-			grouped_ip_idxs = my_cgroup_idxs_by_vals(ps - pmin)
-			
-			#loop over p modes
-			for ip, p_idxs in enumerate(grouped_ip_idxs):
-
-				#if there are no indexes for this mode, skip it
-				if len(p_idxs)==0: continue
-				
-				#reconstruct p
-				p = ip + pmin
-
-				#define label for this mode
+				#extract p and define label for this mode
+				p = ps[i0]
 				if p<0: mode_label = (l, -m, -p)
 				else:   mode_label = (l,  m,  p)
 
-				#Compute indexes of this mode
-				imp_idxs = im_idxs[p_idxs]
-
 				#store (sorted) frequency indices corresponding to this mode and waveform polarizations in result dictionary
-				result['modes'][mode_label] = {'freq_idxs': f_idxs[imp_idxs], 'polarizations': np.transpose(waveform_ts[imp_idxs])}
+				result['modes'][mode_label] = {'freq_idxs': f_idxs[i0:i1], 'polarizations': np.transpose(waveform_ts[i0:i1])}
 
 				#If required, store extra waveform pieces in dictionary
 				if return_waveform_pieces:
-					result['modes'][mode_label].update({'t_SPA': t_SPA[imp_idxs], 'T_SPA': T_SPA[imp_idxs], 'psi_SPA': psi_SPA[imp_idxs], 'A_SUA': A_SUA[imp_idxs]})
+					result['modes'][mode_label].update({'t_SPA': t_SPA[i0:i1], 'T_SPA': T_SPA[i0:i1], 'psi_SPA': psi_SPA[i0:i1], 'A_SUA': A_SUA[i0:i1]})
+
+			#free the arrays of this mode that are not in the result before computing the next one
+			del interp_idxs, t_SPA, psi_SPA, T_SPA, A_SUA
 
 
 		#return the result dictionary
@@ -1091,9 +1000,7 @@ class pyEFPE:
 		return self.sol.all_ts[-1]
 
 	#Function to compute the time domain waveform polarizations h_{+,\times}(t) given an input array of times (or a time spacing)
-	#When there are many Fourier modes, the computation could be done more efficiently, since many things are the same for all times
-	#However, for simplicity, we choose to do things as similarly as possible to the Fourier Domain computation
-	#An implementation following self.generate_tdomain_modes would be more efficient when there are many Fourier modes
+	#The harmonics of each (l,m) mode are added before multiplying them by its precession amplitudes, which do not depend on p
 	def generate_tdomain_waveform(self, times=None, delta_t=None, return_time_array=False):
 		"""
 		Compute the time-domain gravitational-wave polarizations h_+(t), h_x(t).
@@ -1124,42 +1031,47 @@ class pyEFPE:
 		Raises
 		------
 		ValueError
-			If neither `times` nor `delta_t` is provided.
+			If neither `times` nor `delta_t` is provided, or if `times` is not sorted.
 		"""
 		
-		#resolve the time grid from the input times or delta_t
-		times, i_valid, valid_times = self._resolve_time_grid(times, delta_t)
+		#resolve the time grid from the input times or delta_t, with the first valid time of each RK segment and \lambda, \delta\lambda at the valid times
+		times, i_valid, valid_times, i_seg, valid_l, valid_dl = self._resolve_time_grid(times, delta_t)
 
-		#find the values of interp_idxs for each time
-		t_idxs, interp_idxs = sorted_vals_in_intervals(valid_times, self.sol.all_ts[self.mode_interp_idx], self.sol.all_ts[self.mode_interp_idx+1])
-		ts_compute = valid_times[t_idxs]
-		
-		#compute the Amplitudes
-		Amps = self.compute_Apc_prec(ts_compute, self.necessary_multipole_idxs[interp_idxs], self.necessary_ps[interp_idxs], SUA_kmax=0)*self.compute_Nlm_p(ts_compute, interp_idxs)[:,None]
+		#initialize the waveform at the valid times
+		waveform_valid = np.zeros((2, len(valid_times)))
 
-		#find segment of Runge-Kutta each interp_idx is in
-		idxs_t_interp = self.mode_interp_idx[interp_idxs]
-		
-		#compute the phases
-		xs = (ts_compute - self.sol.ts[idxs_t_interp])/self.sol.hs[idxs_t_interp]
-		del idxs_t_interp, ts_compute
-		phi_t = poly_eval_from_Q_y(xs, self.mode_phases_Qs[0], y=self.mode_phases_y0[0], rows=interp_idxs)
-		del interp_idxs, xs
+		#loop over the (l,m) modes with valid times, with their interpolants (sorted by p) and the range i0 <= i < i1 of their valid times
+		for im, im_idxs, l, m, i0, i1 in self._valid_times_by_mode(i_seg):
 
-		#compute the waveform h(t) = Re(A(t)*e^{-i\phi(t)})
-		waveform_ts = Amps.real*(np.cos(phi_t)[:,None]) + Amps.imag*(np.sin(phi_t)[:,None])
-		del phi_t, Amps
+			#initialize the sum over p of the harmonics N^{l m}_p e^{-i(p\lambda + (m - p)\delta\lambda)} of this mode
+			harmonics_im = np.zeros(i1-i0, dtype=np.complex128)
 
-		#initialize array to store result of adding terms corresponding to the same time
-		waveform = np.zeros((2, len(times)), dtype=waveform_ts.dtype)
+			#loop over the harmonics p of this mode with valid times, with their indexes and the interpolant each of them is in
+			for p, t_idxs, interp_idxs in self._valid_times_by_harmonic(i_seg, im_idxs):
 
-		#add values of the waveform corresponding to the same time together
-		#Since np.bincount only takes 1D weights, take opportunity to transpose to have correct shape (2, frequencies)
-		for iw in range(len(waveform)):
-			waveform[iw,i_valid] = np.bincount(t_idxs, weights=waveform_ts[:,iw], minlength=len(valid_times))
+				#compute the Fourier mode amplitudes
+				Nlm_p = self.compute_Nlm_p(valid_times[t_idxs], interp_idxs)
 
-		#multiply by 2*h0 prefactor
-		waveform *= 2*self.h0_pref
+				#negative p modes store N^{l -m}_{-p} = (-1)^l (N^{l m}_p)^{*}, so apply this symmetry again to recover N^{l m}_p
+				if p<0: Nlm_p = apply_negative_m_symmetry(Nlm_p, l)
+
+				#compute the phase of this harmonic = p\lambda + (m - p)\delta\lambda
+				phi_t = p*valid_l[t_idxs] + (m - p)*valid_dl[t_idxs]
+
+				#add N^{l m}_p e^{-i\phi} to the sum of the harmonics of this mode
+				harmonics_im[t_idxs-i0] += Nlm_p*(np.cos(phi_t) - 1j*np.sin(phi_t))
+
+			#compute the precession amplitudes of this mode in its range of valid times, which do not depend on p
+			Apc_prec_im = self.raw_Apc_prec_im(valid_times[i0:i1], im, np.array([]))
+
+			#add the waveform of this mode h(t) = Re(A(t)*\sum_p N_p(t) e^{-i\phi_p(t)}), transposing to have shape (2, times)
+			waveform_valid[:,i0:i1] += np.transpose(Apc_prec_im.real*harmonics_im.real[:,None] - Apc_prec_im.imag*harmonics_im.imag[:,None])
+
+		#initialize the waveform at all times, which is 0 outside the simulated domain
+		waveform = np.zeros((2, len(times)))
+
+		#put the waveform at the valid times, multiplying by the 2*h0 prefactor
+		waveform[:,i_valid] = (2*self.h0_pref)*waveform_valid
 
 		#if requested, return polarizations and time array
 		if return_time_array:
@@ -1218,71 +1130,31 @@ class pyEFPE:
 		Raises
 		------
 		ValueError
-			If neither `times` nor `delta_t` is provided.
+			If neither `times` nor `delta_t` is provided, or if `times` is not sorted.
 		"""
 		
-		#resolve the time grid from the input times or delta_t
-		times, i_valid, valid_times = self._resolve_time_grid(times, delta_t)
+		#resolve the time grid from the input times or delta_t, with the first valid time of each RK segment and \lambda, \delta\lambda at the valid times
+		times, i_valid, valid_times, i_seg, valid_l, valid_dl = self._resolve_time_grid(times, delta_t)
 
 		#initialize dictionary to store the result
 		result = {'times': times, 'modes': {}}
 		
-		#find the values of interp_idxs for each time
-		t_idxs, interp_idxs = sorted_vals_in_intervals(valid_times, self.sol.all_ts[self.mode_interp_idx], self.sol.all_ts[self.mode_interp_idx+1])
-
-		#compute \lambda and \delta\lambda at the valid times
-		valid_l, valid_dl = self.sol(valid_times, derivative=0, idxs=[2,3])
-
 		#if required, compute also the first and second derivatives of the phase
 		if return_waveform_pieces:
 			valid_DlDt  , valid_DdlDt   = self.sol(valid_times, derivative=1, idxs=[2,3])
 			valid_DDlDt2, valid_DDdlDt2 = self.sol(valid_times, derivative=2, idxs=[2,3])
 
-		#group by multipole_idxs
-		multipole_idxs = self.necessary_multipole_idxs[interp_idxs]
-		grouped_im_idxs = my_cgroup_idxs_by_vals(multipole_idxs)
+		#loop over the (l,m) modes with valid times, with their interpolants (sorted by p) and the range i0 <= i < i1 of their valid times
+		for im, im_idxs, l, m, i0, i1 in self._valid_times_by_mode(i_seg):
 
-		#loop over (l,m) modes
-		for im, im_idxs in enumerate(grouped_im_idxs):
+			#compute the precession amplitudes for this mode in its range of valid times
+			Apc_prec_im = self.raw_Apc_prec_im(valid_times[i0:i1], im, np.array([]))
 
-			#if there are no indexes for this mode, skip it
-			if len(im_idxs)==0: continue
-			
-			#extract l and m
-			l, m = self.mode_array[im]
-			
-			#compute the interp_idxs, ps and time_idxs corresponding to this mode
-			interp_idxs_im = interp_idxs[im_idxs]
-			ps = self.necessary_ps[interp_idxs_im]
-			t_idxs_im = t_idxs[im_idxs]
+			#loop over the harmonics p of this mode with valid times, with their (sorted) indexes and the interpolant each of them is in
+			for p, t_idxs_ip, interp_idxs_ip in self._valid_times_by_harmonic(i_seg, im_idxs):
 
-			#compute the minimum and maximum time indexes for this mode
-			t_idxs_im_min = np.amin(t_idxs_im)
-			t_idxs_im_max = np.amax(t_idxs_im)
-			
-			#minimum value of p
-			pmin = np.amin(ps)
-
-			#compute the precession amplitudes for this mode in [tmin, tmax]
-			Apc_prec_im = self.raw_Apc_prec_im(valid_times[t_idxs_im_min:(t_idxs_im_max+1)], im, np.array([]))
-
-			#divide also by the value of p
-			grouped_ip_idxs = my_cgroup_idxs_by_vals(ps - pmin)
-
-			#loop over p modes
-			for ip, p_idxs in enumerate(grouped_ip_idxs):
-
-				#if there are no indexes for this mode, skip it
-				if len(p_idxs)==0: continue
-				
-				#reconstruct p
-				p = ip + pmin
-
-				#Compute the (sorted) times corresponding to this mode
-				t_idxs_ip = t_idxs_im[p_idxs]
-				
 				#Compute the precession amplitudes corresponding to this mode
-				Apc_prec_ip = Apc_prec_im[t_idxs_ip-t_idxs_im_min]
+				Apc_prec_ip = Apc_prec_im[t_idxs_ip-i0]
 				
 				#compute the phase of this mode = p\lambda + (m - p)\delta\lambda
 				phi_t = p*valid_l[t_idxs_ip] + (m - p)*valid_dl[t_idxs_ip]
@@ -1302,7 +1174,7 @@ class pyEFPE:
 					mode_label = (l,  m,  p)
 
 				#compute Fourier mode amplitudes for this mode
-				Nlm_p = self.compute_Nlm_p(valid_times[t_idxs_ip], interp_idxs_im[p_idxs])
+				Nlm_p = self.compute_Nlm_p(valid_times[t_idxs_ip], interp_idxs_ip)
 				
 				#compute time domain Amplitudes
 				Amps = Apc_prec_ip*Nlm_p[:,None]

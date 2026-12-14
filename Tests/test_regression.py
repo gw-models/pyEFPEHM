@@ -22,8 +22,8 @@ import numpy as np
 import scipy
 import pyEFPEHM
 
-#location of the stored baseline waveforms
-REFERENCE_FILE = "./regression_reference.npz"
+#location of the stored baseline waveforms (next to this file, independently of the working directory)
+REFERENCE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "regression_reference.npz")
 
 #segment length and maximum frequency
 SEGLEN = 8

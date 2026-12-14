@@ -1,8 +1,7 @@
 import numpy as np
 import scipy.special
 import warnings
-
-from pyEFPEHM.utils.constants import *
+from scipy.interpolate import CubicSpline
 
 #function to compute arctan2 with a tolerance, as the atan2tol of LALSimIMRPhenomP.c: when both arguments are below it the angle is degenerate and 0 is returned instead of the roundoff value
 def arctan2_tol(y, x, tol=1e-15):
@@ -10,37 +9,11 @@ def arctan2_tol(y, x, tol=1e-15):
 	else:                             return np.arctan2(y, x)
 
 
-#function to compute {x^(i+1), i=0,..,N} efficiently
+#function to compute {x^(i+1), i=0,..,nmax-1} efficiently, along a new first axis
 def power_range(x, nmax):
+	return np.cumprod(np.broadcast_to(x, (nmax,) + np.shape(x)), axis=0)
 
-	#force x to be a numpy array
-	x = np.asarray(x)
-	
-	#differentiate cases of x having 0 or 1 dimensions
-	if   x.ndim==0: return np.cumprod(np.tile(x, nmax))
-	elif x.ndim==1: return np.cumprod(np.tile(x,(nmax, 1)), axis=0)
-	else: raise Exception('x has %s dimensions. Maximum expected number of dimensions: 1'%(x.ndim))
-
-#my lightweight class to evaluate polynomials using Horners method
-class my_poly:
-	
-	#initialize with coefficient array p(x) = sum_i coefs[i] x^i
-	def __init__(self, coefs):
-		#flip the coefficients such that p(x) = sum_i coefs[i] x^(n - i)
-		#we convert coefficients to a tuple for speed reasons
-		self.coefs = tuple(np.flip(coefs))
-	
-	#method to evaluate the polynomial efficiently using Horners method
-	def __call__(self, x):
-		#initialize the result to the (x^n) coefficient
-		result = self.coefs[0]
-		#Apply Horners method
-		for coef in self.coefs[1:]:
-			result = coef + result*x
-		#return the result
-		return result
-
-#function to evaluate the dense-output polynomials y + sum_k Q[...,k] x^(k+1) with Horners method
+#function to evaluate the polynomials y + sum_k Q[...,k] x^(k+1) with Horners method
 #the rows of Q (and y) to use are selected with the rows kwarg, indexing them at each iteration,
 #which is faster than gathering them once when the coefficient table is small enough to stay in cache
 def poly_eval_from_Q_y(x, Q, y=None, rows=slice(None)):
@@ -49,6 +22,16 @@ def poly_eval_from_Q_y(x, Q, y=None, rows=slice(None)):
 		result = x*(Q[rows,...,iQ] + result)
 	if y is not None: result += y[rows]
 	return result
+
+#function to construct the cubic spline through the points (t_n, y_n), with t along the first axis of y, as the polynomials y_n + sum_k Q[n,...,k] (t - t_n)^(k+1)
+#in each interval [t_n, t_{n+1}], to be evaluated with poly_eval_from_Q_y
+def construct_CubicSpline_polynomial(t, y):
+
+	#compute the coefficients of the cubic spline, c[k] multiplying (t - t_n)^(3-k)
+	c = CubicSpline(t, y, axis=0).c
+
+	#return the values at the start of each interval and the coefficients of (t - t_n), (t - t_n)^2 and (t - t_n)^3
+	return c[3], np.stack([c[2], c[1], c[0]], axis=-1)
 
 #do my custom version of numpy where which is more optimized than numpy where when codition is a boolean
 #Where condition is True, yield true_value, otherwise yield false_value
@@ -133,9 +116,11 @@ class ivp_sol_interp:
 				ts_i, hs_i, ys_i, Qs_i = flip_backward_sol(sol_i)
 			else:
 				ts_i = np.array([interpolant.t_old for interpolant in sol_i.interpolants])
-				hs_i = np.array([interpolant.h     for interpolant in sol_i.interpolants])
+				hs_i = np.diff(sol_i.ts_sorted)
 				ys_i = np.array([interpolant.y_old for interpolant in sol_i.interpolants])
 				Qs_i = np.array([interpolant.Q     for interpolant in sol_i.interpolants])
+				#truncate the last segment at the last solution time (e.g. the time a terminal event was triggered) by substituting x -> r*x
+				Qs_i[-1] *= (hs_i[-1]/sol_i.interpolants[-1].h)**np.arange(Qs_i.shape[2])
 			ts.append(ts_i)
 			hs.append(hs_i)
 			ys.append(ys_i)
@@ -182,10 +167,6 @@ class ivp_sol_interp:
 
 		#if indexes is None, select all indxs
 		if idxs is None: idxs = np.arange(self.Qs[0].shape[1])
-		
-		#extract the relevant Q and y
-		Q = self.Qs[derivative][:,idxs,:]
-		y = self.ys[derivative][:,idxs]
 
 		#force t to be a numpy array
 		t = np.asarray(t)
@@ -198,13 +179,11 @@ class ivp_sol_interp:
 		#compute the x of the interpolants
 		x = (t - self.ts[segments])/self.hs[segments]
 
-		#Make sure that x has the correct shape
-		if (x.ndim!=0) and (np.asarray(idxs).ndim!=0): x = x[:,None]
-
-		#now compute the result
-		result = poly_eval_from_Q_y(x, Q, y=y, rows=segments)
-
-		return np.transpose(result)
+		#if there is only one idx, evaluate the polynomial
+		if (np.ndim(idxs)==0):
+			return poly_eval_from_Q_y(x, self.Qs[derivative][:,idxs], y=self.ys[derivative][:,idxs], rows=segments)
+		#otherwise, loop over idxs
+		return np.array([poly_eval_from_Q_y(x, self.Qs[derivative][:,i], y=self.ys[derivative][:,i], rows=segments) for i in idxs])
 
 #function to compute all mass parameters from m1, m2
 def mass_params_from_m1_m2(m1, m2):
@@ -220,50 +199,34 @@ def mass_params_from_m1_m2(m1, m2):
 
 	return M, mu1, mu2, nu, dmu	
 
-#function to compute the elliptic integral of the third kind \Pi(n;\phi;m) using Carlsons symmetric form RJ and the elliptic integral of the first kind K(m)
-def my_ellipPI(n, m, phi=None):
-	
-	#if phi is not given, return complete integral
-	if phi is None:
-		return scipy.special.ellipk(m) + (n/3)*scipy.special.elliprj(0, 1-m, 1, 1-n)
-	#otherwise, return the corresponding incomplete integral
-	else:
-		sphi = np.sin(phi)
-		sphi2 = sphi*sphi
-		nsphi2 = n*sphi2
-		#guard the first two elliprj arguments against negative round-off (they are >=0 mathematically)
-		one_m_sphi2 = np.maximum(1 - sphi2, 0)
-		one_m_msphi2 = np.maximum(1 - m*sphi2, 0)
-		return scipy.special.ellipkinc(phi, m) + (nsphi2/3)*sphi*scipy.special.elliprj(one_m_sphi2, one_m_msphi2, 1, 1-nsphi2)
+#function to concatenate the ranges of indexes i_0[j] <= i < i_f[j], returning these indexes and, for each of them, vals[j] of the range it is in (by default, j)
+def concatenated_ranges(i_0, i_f, vals=None):
 
-#function to find for sorted array x, which values of j are in x0[i] <= x[j] < xf[i]. This function is equivalent (but faster than)
-#i_idxs, x_idxs = np.where((x[np.newaxis,:]>=x0[:,np.newaxis]) & (x[np.newaxis,:]<xf[:,np.newaxis]))
-#the intervals are half-open so that a value exactly at the boundary shared by two consecutive intervals is counted only once
-def sorted_vals_in_intervals(x, x0, xf):
+	#compute how many indexes there are in each range (ranges with i_f[j] <= i_0[j] are empty)
+	lens = np.maximum(i_f - i_0, 0)
 
-	#check that indeed the x are sorted
-	if np.any(x[:-1]>x[1:]): raise Exception("Input array of values has to be sorted")
+	#compute the position in the concatenation of the first index of each range
+	starts = np.cumsum(lens) - lens
 
-	#find initial and final index in each interval
-	i_0 = np.searchsorted(x, x0, side='left')
-	i_f = np.searchsorted(x, xf, side='left')
-	
-	#find intervals where there are values
-	valid_idxs = np.nonzero(i_f > i_0)[0]
-	
-	#lengths of those intervals
-	lens = i_f[valid_idxs] - i_0[valid_idxs]
-	
-	#construct an array with the indexes of the intervals
-	i_idxs = np.repeat(valid_idxs, lens)
+	#concatenate the ranges: np.arange counts all the indexes, and np.repeat shifts those of each range to start at i_0[j]
+	idxs = np.arange(np.sum(lens)) + np.repeat(i_0 - starts, lens)
 
-	#construct an array with the index of x each i_idxs corresponds to
-	if len(valid_idxs)>0:
-		x_idxs = np.concatenate([np.arange(i_0[idx], i_f[idx]) for idx in valid_idxs])
-	else:
-		x_idxs = np.array([], dtype=int)
+	#find the value vals[j] of the range each index is in, with vals[j] = j by default
+	if vals is None: vals = np.arange(len(lens))
+	idx_vals = np.repeat(vals, lens)
 
-	return x_idxs, i_idxs
+	return idxs, idx_vals
+
+#function to find the slices i_0 <= i < i_f of consecutive equal values of a non-empty array, returning the pairs (i_0, i_f)
+def equal_value_slices(vals):
+
+	#the slices start at the first value and where the value changes
+	i_0 = np.concatenate(([0], np.nonzero(vals[1:] != vals[:-1])[0] + 1))
+
+	#each slice ends where the next one starts, and the last one at the end of the array
+	i_f = np.append(i_0[1:], len(vals))
+
+	return zip(i_0, i_f)
 
 #function to perform series reversion, i.e. given y = a1*x + a2*x^2 + a3*x^3 ..., obtain x = A_1*y + A_2*y**2 + A_3*y**3
 #We assume a to be a numpy array containing coefficients [a1, a2, a3, ...]

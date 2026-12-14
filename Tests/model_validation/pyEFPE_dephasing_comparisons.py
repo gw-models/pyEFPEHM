@@ -9,6 +9,7 @@ os.environ.update(
 import pyEFPEHM
 
 import numpy as np
+from pyEFPE_variants import pyEFPE_module, horizon_absorption_dphasing, RRST_dphasing
 from scipy.interpolate import CubicSpline
 
 import time
@@ -17,70 +18,76 @@ start_runtime = time.time()
 #universal constants
 t_sun_s = 4.92549094831e-6  #GMsun/c**3 [s]
 
-#function to compute the dephasing due to horizon absortion
-def horizon_absorption_dphasing(p_pyEFPE, y=None, e2=0):
-	
-	#compute mass related things
-	m1, m2 = t_sun_s*p_pyEFPE['mass1'], t_sun_s*p_pyEFPE['mass2']
-	M, mu1, mu2, nu, dmu = pyEFPEHM.utils.mass_params_from_m1_m2(m1, m2)
-	
-	#compute reduced spins
-	s1_vec = mu1*np.array([p_pyEFPE['spin1x'], p_pyEFPE['spin1y'], p_pyEFPE['spin1z']])
-	s2_vec = mu2*np.array([p_pyEFPE['spin2x'], p_pyEFPE['spin2y'], p_pyEFPE['spin2z']])
-	
-	#compute spin scalars
-	chi_eff = s1_vec[2] + s2_vec[2]
-	dchi    = s1_vec[2] - s2_vec[2]
-	s2_1    = np.sum(np.square(s1_vec))
-	s2_2    = np.sum(np.square(s2_vec))
+################################################################
 
-	#compute spin factor of horizon absortion term
-	kHA = (dmu + (9./8.)*(s2_1 - s2_2))*dchi + chi_eff*(1 - 2*nu + (9./8.)*(s2_1 + s2_2) + (45./16.)*dchi*dchi + (15./16.)*chi_eff*chi_eff)
+#store the different comparisons
+comparison_info = {}
 
-	#compute initial PN parameter
-	e20 = p_pyEFPE['eccentricity']*p_pyEFPE['eccentricity']
-	y0 = ((np.pi*M*p_pyEFPE['f22_start'])**(1/3))/np.sqrt(1 - e20)
-	
-	#if no y is given, use final PN parameter
-	if y is None:
-		#maximum PN parameter is at ISCO
-		y = 6**-0.5
-		#compute it from f22_end if given in pyEFPE
-		if 'f22_end' in p_pyEFPE:
-			y = min((np.pi*M*p_pyEFPE['f22_end'])**(1/3), y)
+comparison_info["HorizonAbsorption"] = dict(
+pyEFPE_1 = pyEFPEHM,
+pyEFPE_2 = pyEFPEHM,
+params_pyEFPE_1 = {'horizon_absorption': True, 'Interpolate_Amplitudes': False, 'harmonic_array':[[2,2,2]]},
+update_params_pyEFPE_2 = {'horizon_absorption': False},
+base_pyEFPE_params = dict(
+mass1 = 10., mass2 = 1.,
+spin1x=-0.2, spin1y= 0.3, spin1z=0.9,
+spin2x=-0.4, spin2y=-0.4, spin2z=0.8,
+mean_anomaly=4.3, inclination=np.pi/3, phase=1.2, distance=100.
+),
+dphase_function = horizon_absorption_dphasing,
+dphase_symbol = r'$\Delta\lambda_H^\mathrm{LO}$',
+dphase_expression = r"$\frac{5}{256} \frac{\tilde{\kappa}_{H,0}}{\nu} \log{\frac{y}{y_0}}$",
+)
 
-	#return expected dephasing	
-	return ((5./32.)**2)*(4./5.)*kHA*np.log(y/y0)/nu
+#pyEFPEHM against its variant without radiation-reaction spin torque (see pyEFPE_variants.py)
+comparison_info["no_RRST"] = dict(
+pyEFPE_1 = pyEFPEHM,
+pyEFPE_2 = pyEFPE_module('pyEFPEHM_no_RRST'),
+params_pyEFPE_1 = {'Interpolate_Amplitudes': False, 'harmonic_array':[[2,2,2]]},
+update_params_pyEFPE_2 = {},
+base_pyEFPE_params = dict(
+mass1 = 10., mass2 = 5.,
+spin1x= 0.8, spin1y= 0, spin1z=0,
+spin2x=-0.8, spin2y=-0, spin2z=0,
+mean_anomaly=4.3, inclination=np.pi/3, phase=1.2, distance=100.
+),
+dphase_function = RRST_dphasing,
+dphase_symbol = r'$\Delta\lambda_\mathrm{RRST}^\mathrm{LO}$',
+)
 
 ################################################################
+
+#type of comparison
+comparison_name = 'no_RRST'
 
 #initial eccentricities to consider
 e20s = np.linspace(0., 0.8, 10)
 y0 = 0.02
 yf = 0.2
 
-#parameters to assume for pyEFPE comparisson
-base_pyEFPE_params = dict(
-mass1 = 10., mass2 = 1.,
-spin1x=-0.2, spin1y= 0.3, spin1z=0.9,
-spin2x=-0.4, spin2y=-0.4, spin2z=0.8,
-mean_anomaly=4.3, inclination=np.pi/3, phase=1.2, distance=100.
-)
-
-#things to add to the two waveforms being compared
-params_pyEFPE_1 = {'horizon_absorption': True , 'Interpolate_Amplitudes': False}
-params_pyEFPE_2 = {'horizon_absorption': False, 'Interpolate_Amplitudes': False}
-
 #number of points for plots
 Npoints = 10000
 
-#label for analytical expression
-analytical_label = r"$\frac{5}{256} \frac{\tilde{\kappa}_{H,0}}{\nu} \log{\frac{y}{y_0}}$"
-
 #folder to save the plots in
-plotdir = './Plots'
+plotdir = './outdir/pyEFPE_version_comparisons/Plots'
 
 ################################################################
+
+#extract the different pyEFPEs
+pyEFPE_1 = comparison_info[comparison_name]['pyEFPE_1']
+pyEFPE_2 = comparison_info[comparison_name]['pyEFPE_2']
+
+#default parameters for pyEFPE_1 and parameters to update in pyEFPE_2
+params_pyEFPE_1        = comparison_info[comparison_name]['params_pyEFPE_1']
+update_params_pyEFPE_2 = comparison_info[comparison_name]['update_params_pyEFPE_2']
+
+#parameters of the binary to compare
+base_pyEFPE_params = comparison_info[comparison_name]['base_pyEFPE_params'].copy()
+
+#function to compute dephasing and its labels
+dphase_function   = comparison_info[comparison_name]['dphase_function']
+dphase_expression = comparison_info[comparison_name].get('dphase_expression', None)
+dphase_symbol     = comparison_info[comparison_name]['dphase_symbol']
 
 #compute mass in seconds
 M_s = (base_pyEFPE_params['mass1'] + base_pyEFPE_params['mass2'])*t_sun_s
@@ -94,13 +101,15 @@ for ie, e20 in enumerate(e20s):
 	base_pyEFPE_params['eccentricity'] = e20**0.5
 	base_pyEFPE_params['f22_start'] = ((np.sqrt(1 - e20)*y0)**3)/(np.pi*M_s)
 
-	#update parameter dictionaries with base parameters
-	params_pyEFPE_1.update(base_pyEFPE_params)
-	params_pyEFPE_2.update(base_pyEFPE_params)
-	
+	#make parameter dictionaries with base parameters
+	params1 = params_pyEFPE_1.copy()
+	params1.update(base_pyEFPE_params)
+	params2 = params1.copy()
+	params2.update(update_params_pyEFPE_2)
+
 	#initialize waveforms
-	wf1 = pyEFPEHM.pyEFPE(params_pyEFPE_1)
-	wf2 = pyEFPEHM.pyEFPE(params_pyEFPE_2)
+	wf1 = pyEFPE_1.pyEFPE(params1)
+	wf2 = pyEFPE_2.pyEFPE(params2)
 
 	#compute array of times for both waveforms both waveforms
 	t1 = np.geomspace(wf1.sol.all_ts[0], wf1.sol.all_ts[-1], Npoints)
@@ -118,7 +127,7 @@ for ie, e20 in enumerate(e20s):
 	Delta_l_EFPE[ie] = l1 - l2_spline(y1)
 
 	#compute expected dephasing
-	Delta_l_exp[ie] = horizon_absorption_dphasing(params_pyEFPE_1, y=y1, e2=e21)
+	Delta_l_exp[ie] = dphase_function(params1, y=y1, e2=e21)
 
 	#compute dimensionless frequency
 	Mfs[ie] = (np.sqrt(1 - e21)*y1)**3/np.pi
@@ -164,7 +173,8 @@ if not os.path.exists(plotdir): os.makedirs(plotdir)
 segments_EFPE = [np.column_stack([yy, Delta_l]) for (yy, Delta_l) in zip(ys, Delta_l_EFPE)]
 lc_EFPE = mc.LineCollection(segments_EFPE, array=e20s, cmap='viridis', label=r'$\mathtt{pyEFPEHM}$')
 segments_exp = [np.column_stack([yy, Delta_l]) for (yy, Delta_l) in zip(ys, Delta_l_exp)]
-lc_exp  = mc.LineCollection(segments_exp, color='k', ls='--', label=analytical_label)
+exp_label = dphase_symbol if dphase_expression is None else r'$%s = %s$'%(dphase_symbol.strip('$'), dphase_expression.strip('$'))
+lc_exp  = mc.LineCollection(segments_exp, color='k', ls='--', label=exp_label)
 Delta_l_diff = Delta_l_EFPE - Delta_l_exp
 segments_diff = [np.column_stack([yy, Delta_l]) for (yy, Delta_l) in zip(ys, Delta_l_diff)]
 lc_diff  = mc.LineCollection(segments_diff, array=e20s, cmap='viridis')
@@ -172,18 +182,18 @@ fig, axs = plt.subplots(nrows=2, ncols=1, figsize=(10, 10), sharex=True, height_
 axs[0].add_collection(lc_EFPE)
 axs[0].add_collection(lc_exp)
 axs[0].set_ylim(Delta_l_EFPE.min(), Delta_l_EFPE.max())
-axs[0].legend(loc='upper left')
-axs[0].set_ylabel(r'$\Delta\lambda_H$')
+axs[0].legend(loc='lower right')
+axs[0].set_ylabel(r'$\Delta\lambda$')
 axs[1].add_collection(lc_diff)
 axs[1].set_ylim(Delta_l_diff.min(), Delta_l_diff.max())
-axs[1].set_ylabel(r'$\Delta\lambda_H -$'+analytical_label)
+axs[1].set_ylabel(r'$\Delta\lambda - %s$'%(dphase_symbol.strip('$')))
 axs[1].set_xlabel(r'$y$')
 axs[1].set_xscale('log')
 axs[1].xaxis.set_minor_formatter(matplotlib.ticker.FuncFormatter(minor_log_formatter))
 axs[1].xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(minor_log_formatter))
 axs[1].set_xlim(ys.min(), ys.max())
 fig.colorbar(lc_EFPE, ax=axs, label=r'$e_0^2$')
-fig.savefig(plotdir+'/DeltaLambda_EFPE_exp_of_y.pdf')
+fig.savefig(plotdir+'/DeltaLambda_EFPE_exp_of_y_'+comparison_name+'.pdf')
 
 #make a figure of dephasing minimized over time and phase
 segments_tphimin = [np.column_stack([Mf, Delta_l]) for (Mf, Delta_l) in zip(Mfs, Delta_l_EFPE_tphimin)]
@@ -198,7 +208,7 @@ ax.set_xscale('log')
 ax.legend(loc='upper left')
 fig.colorbar(lc_tphimin, ax=ax, label=r'$e_0^2$')
 fig.tight_layout()
-fig.savefig(plotdir+'/eff_DeltaLambda_EFPE_of_Mf.pdf')
+fig.savefig(plotdir+'/eff_DeltaLambda_EFPE_of_Mf_'+comparison_name+'.pdf')
 
 plt.show()
 

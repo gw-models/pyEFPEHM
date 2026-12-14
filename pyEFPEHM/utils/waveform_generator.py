@@ -1,16 +1,14 @@
 import numpy as np
-try:
-	from lal.lal import MSUN_SI
-	from bilby.gw.conversion import bilby_to_lalsimulation_spins
-	from bilby.core.utils import logger
-except:
-	pass
 
 #function to generate EFPE waveforms
 from pyEFPEHM.waveform.EFPE import pyEFPE
 
 # Function to compute EFPE parameter dictionary from bilby inputs
 def EFPE_params_from_bilby(mass_1, mass_2, luminosity_distance, a_1, tilt_1, phi_12, a_2, tilt_2, phi_jl, theta_jn, phase, eccentricity, mean_anomaly, default_f22_start=20, **kwargs):
+
+	#lal and bilby are only needed by the bilby interface, so they are imported here rather than with pyEFPEHM
+	from lal.lal import MSUN_SI
+	from bilby.gw.conversion import bilby_to_lalsimulation_spins
 
 	#put some default parameters to call pyEFPE that will be used in this function
 	params = {'mass1': mass_1,
@@ -77,6 +75,8 @@ def _handle_waveform_error(e, params, catch_waveform_errors):
 	                         spin_2=(params['spin2x'], params['spin2y'], params['spin2z']),
 	                         distance=params['distance'], iota=params['inclination'],
 	                         eccentricity=params['eccentricity'], start_frequency=params['f22_start'])
+	#bilby is only imported where it is needed (see EFPE_params_from_bilby)
+	from bilby.core.utils import logger
 	logger.warning("Evaluating the waveform failed with error: {}\n".format(e) +
 	               "The parameters were {}\n".format(failed_parameters) +
 	               "Likelihood will be set to -inf.")

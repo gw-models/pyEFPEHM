@@ -79,8 +79,10 @@ def compute_dDlN(s_1, s_2, lN, lNxs1, lNxs2, y, nu, dmu, chi_eff, dchi, pn_spin_
 		const_lNxs1ps2_coef += y2*(81/16 - 5*nu - (49/48)*nu2)
 		dmu_lNxs1ms2_coef   += y2*(27/16 + (13/16)*nu - nu2/48)
 	if pn_spin_order>=8:
-		extra_lN_coef         += nu*y2*((28/5)*chi_eff + (4/5)*dmudchi)
-		extra_s1_s2_coef       = nu*y2*(-(28/5)*(s_1+s_2) - (4/5)*dmu*(s_1-s_2))
+		#corrected RR tilt of lN fixing typo in 2303.18143, inherited by 2604.11903
+		#the dL/dv vdot term had the wrong sign and it missed the spin-orbit J flux perpendicular to Lhat (see Eq.(3.12) of gr-qc/0508067)
+		extra_lN_coef         += -nu*y2*((34/15)*chi_eff + (2/3)*dmudchi)
+		extra_s1_s2_coef       = nu*y2*((34/15)*(s_1+s_2) + (2/3)*dmu*(s_1-s_2))
 		chi_lNxs1ps2_coef     += y2*(-157/128 + (14339/1152)*nu + (55/96)*nu2)
 		dmudchi_lNxs1ps2_coef += y2*(-571/128 - (181/1152)*nu)
 		dmuchi_lNxs1ms2_coef  += y2*(-553/128 - (811/1152)*nu)
@@ -230,7 +232,7 @@ def compute_Dy_De2_Dlambda_Ddlambda(PN_derivatives, s_1, s_2, lN, y, e2):
 	s2 = np.sum(np.square(s_1 + s_2), axis=0)
 
 	#return derivatives
-	return PN_derivatives.Dy_De2_Dl_Ddl(y, e2, chi_eff, dchi, dchi*dchi, s2 - chi_eff*chi_eff)
+	return PN_derivatives.Dy_De2_Dl_Ddl(y, e2, chi_eff, dchi, chi_eff*chi_eff, dchi*chi_eff, dchi*dchi, s2 - chi_eff*chi_eff)
 
 #function to compute evolution of Euler angles between lN and J
 def compute_Dphiz_Dzeta_lNJ(s_1, s_2, lN, DlN, y, nu, dmu, pn_spin_order=6):

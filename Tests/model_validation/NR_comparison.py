@@ -11,6 +11,7 @@ import numpy as np
 from scipy.fft import rfft, irfft, rfftfreq
 from scipy.optimize import minimize_scalar, minimize, differential_evolution
 from utils_compute_mismatches import *
+from pyEFPE_variants import MODELS, get_model
 
 #universal constants
 t_sun_s = 4.92549094831e-6  #GMsun/c**3 [s]
@@ -244,6 +245,8 @@ config_dict = {
 "SEOBNRv5EHM": {"eccentric":  True, "precessing": False, "max_e": 0.70},
 "SEOBNRv5PHM": {"eccentric": False, "precessing":  True, "max_e": 0.00}
 }
+#the variants of pyEFPEHM (see pyEFPE_variants.py) use its configuration
+config_dict.update({label: config_dict["pyEFPEHM"] for label in MODELS})
 
 #######################################################################################
 
@@ -492,7 +495,7 @@ if __name__ == "__main__":
 			plot_h1_h2(hfft_phys, h_pyEFPE_minMM, freqs_phys, label_1='NR', label_2=approx_string, show=False, title_str=title_str, asd=result['asd'])
 
 			#Initialize pyEFPE waveform generator
-			if   approx_string=="pyEFPEHM": wf_minMM = pyEFPEHM.pyEFPE(result['min_pyEFPE_params'][ic])
+			if   approx_string in MODELS  : wf_minMM = get_model(approx_string)(result['min_pyEFPE_params'][ic])
 			elif approx_string=="pyEFPE"  : wf_minMM =   pyEFPE.pyEFPE(to_legacy_pyEFPE_params(result['min_pyEFPE_params'][ic]))
 			#if the time-domain computation of the waveform is not implemented, show plots and continue
 			else:

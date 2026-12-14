@@ -119,13 +119,6 @@ def initial_conditions_for_RR_eqs(f0_orb, fref_orb, ff_orb, e_ref, m1, m2, spin1
 	sp2_1 = np.sum(s0_1[:2]**2)
 	sp2_2 = np.sum(s0_2[:2]**2)
 
-	#compute also the full norms of the spin vectors
-	s2_1 = sp2_1 + sz_1*sz_1
-	s2_2 = sp2_2 + sz_2*sz_2
-
-	#compute initial \delta\chi from Eq.(11)
-	dchi0 = sz_1 - sz_2
-
 	############################## Initialize MSA ############################
 
 	#compute initial guess of DJ20
@@ -154,8 +147,8 @@ def initial_conditions_for_RR_eqs(f0_orb, fref_orb, ff_orb, e_ref, m1, m2, spin1
 		#now obtain phip0 by using that psip0 = K(am0, m0)
 		psip0 = scipy.special.ellipkinc(am0, MSA.m)
 		
-		#compute the correct sign of \psi_p from Eq.(138) and Eq.(26) (i.e. use that V<0 => Ddchi<0 => \psi_p<0)
-		if Vol<0: psip0, am0 = -psip0, -am0
+		#compute the correct sign of \psi_p from Eq.(138) and Eq.(26) (i.e. use that Vol<0 => Ddchi<0 => sign(\psi_p)=-sign(dchi_diff))
+		if Vol*MSA.dchi_diff<0: psip0 = -psip0
 
 		#now compute variation of DJ2 with respect to precession averaged mean
 		dDJ2 = MSA.compute_dDJ2(psip0, e2_ref)
@@ -251,7 +244,7 @@ def initial_conditions_for_RR_eqs(f0_orb, fref_orb, ff_orb, e_ref, m1, m2, spin1
 	#return relevant parameters and initial conditions, together with the direction of k in the J frame (cos_theta_JN, sin_theta_JN, phi_JN), the polarization
 	#rotation gamma_pol, the effective (possibly clamped) reference frequency, the 0PN estimate of the squared eccentricity at f0_orb and the flag indicating
 	#whether the reference was clamped
-	return v_ini, yf, s2_1, s2_2, MSA, cos_theta_JN, sin_theta_JN, phi_JN, gamma_pol, fref_orb_eff, e2_0_est, ref_clamped
+	return v_ini, yf, MSA, cos_theta_JN, sin_theta_JN, phi_JN, gamma_pol, fref_orb_eff, e2_0_est, ref_clamped
 
 #Function to compute constant part of h0 from Eq.(20) of 2402.06804, i.e. we want to compute  4\sqrt{\pi/5} M \nu/d_L
 # to obtain h0 we have to multiply by (M\omega)**(2/3) = ((1-e2)*(y**2)) (Eq.(5))
@@ -314,7 +307,7 @@ def solve_ivp_RR_eqs_t(v_ini, PN_derivatives, MSA, f0_orb, fref_orb, yf, e2_0_es
 
 			#integrate backwards from the reference state until the orbital frequency reaches f0_orb
 			f0_reached.direction = -1
-			sol_back = solve_ivp(dv_dt, [t_ref, t_ref + 10*(t0_est - t_ref)], v_ini, dense_output=True, method='RK45', events=f0_reached, rtol=rtol, atol=atol)
+			sol_back = solve_ivp(dv_dt, [t_ref, 10*t0_est], v_ini, dense_output=True, method='RK45', events=f0_reached, rtol=rtol, atol=atol)
 			if sol_back.status==-1:
 				raise RuntimeError("Backward ODE integration from the reference frequency fref_orb=%.4e stopped before reaching the initial orbital frequency f0_orb=%.4e because the required step size is below floating-point spacing"%(fref_orb, f0_orb))
 			if sol_back.status!=1:
@@ -391,7 +384,7 @@ def derivatives_prec_avg(y, e2, DJ2, PN_derivatives, MSA):
 	MSA.update(y, DJ2)
 	
 	#compute Dy, D(e^2), D\lambda and D\delta\lambda from Eqs.(101-104), using our class
-	Dy, De2, Dl, Ddl = PN_derivatives.Dy_De2_Dl_Ddl(y, e2, MSA.chi_eff_prec_avg, MSA.dchi_prec_avg, MSA.dchi2_prec_avg, MSA.sperp2_prec_avg)
+	Dy, De2, Dl, Ddl = PN_derivatives.Dy_De2_Dl_Ddl(y, e2, MSA.chi_eff_prec_avg, MSA.dchi_prec_avg, MSA.chi_eff2_prec_avg, MSA.chi_effdchi_prec_avg, MSA.dchi2_prec_avg, MSA.sperp2_prec_avg)
 	#compute D\deltaJ^2. This equation is only accurate to leading PN order
 	DDJ2 = Dy*MSA.compute_DDJ2_Dy(MSA.cJmodxddchi_prec_avg)
 	#compute stuff that will be needed for derivatives of Euler angles
@@ -406,9 +399,6 @@ def derivatives_prec_avg(y, e2, DJ2, PN_derivatives, MSA):
 	#compute D \equiv M/(1-e^2)^{3/2} d/dt (Eq.(4))
 	D_fact = ((1 - e2)**1.5)/MSA.M
 	
-	#if y is an array, give the correct shape to D_fact
-	if not MSA.scalar_y: D_fact = D_fact[np.newaxis,:]
-
 	#return time derivative of v(t)=[y, e2, l, dl, DJ2, bpsip, phiz0, zeta0] as numpy array
 	return D_fact*np.array([Dy, De2, Dl, Ddl, DDJ2, Dbpsip, Dphiz0, Dzeta0])
 
@@ -543,7 +533,7 @@ class MultipleScaleAnalysis:
 		self.kDDJ2_4_ch2    = -1.5
 		
 	#function to compute constants in J = aJ*lN + bJ*(s1+s2) + cJ*(s1-s2) and prefactors in \D\delta\chi, \D\chi
-	def PN_compute_aJ_bJ_cJ_ADdch_ADch(self, y, DJ2, chi_eff, dchi):
+	def PN_compute_aJ_bJ_cJ_ADdch_ADch(self, DJ2, chi_eff, dchi):
 		
 		#if required, compute y*(s1.s2) at leading PN order
 		if self.pn_spin_order>=6:
@@ -592,7 +582,7 @@ class MultipleScaleAnalysis:
 		return aJ, bJ, cJ, ADdch, ADchi
 
 	#function to compute constants in \Omega_{lN} = ws*(s1+s2) + wd*(s1-s2) appearing in \D lN = y^6  \Omega_{lN} x lN
-	def PN_compute_ws_wd(self, y, chi_eff, dchi):
+	def PN_compute_ws_wd(self, chi_eff, dchi):
 
 		#initialize constants
 		ws = 0
@@ -620,10 +610,10 @@ class MultipleScaleAnalysis:
 		return ws, wd
 
 	#function to compute the constants that appear in D\chi, both in front of J and the elliptic integrals of the third kind
-	def compute_ADphiJ_ADphiP(self, y, chi_eff, dchi):
+	def compute_ADphiJ_ADphiP(self, chi_eff, dchi):
 		
 		#compute constants in \Omega_{lN} = ws*(s1+s2) + wd*(s1-s2) appearing in \D lN = y^6  \Omega_{lN} x lN
-		ws, wd = self.PN_compute_ws_wd(y, chi_eff, dchi)
+		ws, wd = self.PN_compute_ws_wd(chi_eff, dchi)
 		
 		#When cJmod->0, ADphiJ and ADphiP can diverge, but the equations behave as if ADphiJ=ws/bJ and ADphiP=0
 		#constant in front of J in \D\phi
@@ -675,7 +665,7 @@ class MultipleScaleAnalysis:
 		for ic in range(self.N_cubic_solves):
 
 			#compute aJ, bJ, cJ in J = aJ*lN + bJ*(s1+s2) + cJ*(s1-s2)
-			self.aJ, self.bJ, self.cJ, self.ADdch, ADchi = self.PN_compute_aJ_bJ_cJ_ADdch_ADch(y, DJ2, self.chi_eff_prec_avg, self.dchi_prec_avg)
+			self.aJ, self.bJ, self.cJ, self.ADdch, ADchi = self.PN_compute_aJ_bJ_cJ_ADdch_ADch(DJ2, self.chi_eff_prec_avg, self.dchi_prec_avg)
 
 			#Compute kchi that relates chi_eff \approx chi_eff0 + kchi*(dchi - dchi0)
 			self.kchi = ADchi/self.ADdch
@@ -713,11 +703,20 @@ class MultipleScaleAnalysis:
 		#compute also cJmod*(dchi_prec_avg - dchi0)
 		self.cJmodxddchi_prec_avg = self.cJmodxddchiav - 2* self.cJmodxdchidiff*m_factor_dchi_prec_avg
 
-		#compute dchi2_prec_avg = <dchi^2>
-		self.dchi2_prec_avg = self.dchi_prec_avg*self.dchi_prec_avg + self.dchi_diff*self.dchi_diff*(0.5 - 4*m_factor_sigma)
+		#compute <dchi^2> - <dchi>^2
+		delta_dchi2av_m_dchiav2 = self.dchi_diff*self.dchi_diff*(0.5 - 4*m_factor_sigma)
 
-		#compute <s_\perp^2> = <\sigma_0^(1)-chi_eff2> \approx <\sigma_0^(1)> - chi_eff20
-		self.sperp2_prec_avg = self.sp21psp22 + self.DJ2 - self.kappac_cJmod*self.cJmodxddchi_prec_avg
+		#compute dchi2_prec_avg = <dchi^2>
+		self.dchi2_prec_avg = self.dchi_prec_avg*self.dchi_prec_avg + delta_dchi2av_m_dchiav2
+
+		#compute chi_effdchi_prec_avg = <chi_eff*dchi>
+		self.chi_effdchi_prec_avg = self.chi_eff_prec_avg*self.dchi_prec_avg + self.kchi*delta_dchi2av_m_dchiav2
+
+		#compute chi_eff2_prec_avg = <chi_eff^2>
+		self.chi_eff2_prec_avg = self.chi_eff_prec_avg*self.chi_eff_prec_avg + self.kchi*self.kchi*delta_dchi2av_m_dchiav2
+
+		#compute <s_\perp^2> = <\sigma_0^(1)-chi_eff2>
+		self.sperp2_prec_avg = self.sp21psp22 + self.DJ2 - self.kappac_cJmod*self.cJmodxddchi_prec_avg + self.chi_eff0*self.chi_eff0 - self.chi_eff2_prec_avg
 
 		##################### Things related to Euler Angles #####################
 
@@ -765,7 +764,7 @@ class MultipleScaleAnalysis:
 		Bm_m_Cm = Bm_p_Cm + 2*self.cJmodxdchidiff
 
 		#compute the constants that appear in D\chi, both in front of J and the elliptic integrals of the third kind
-		self.ADphiJ, self.ADphiP = self.compute_ADphiJ_ADphiP(self.y, self.chi_eff_prec_avg, self.dchi_prec_avg)
+		self.ADphiJ, self.ADphiP = self.compute_ADphiJ_ADphiP(self.chi_eff_prec_avg, self.dchi_prec_avg)
 
 		#compute prefactor's to elliptic PI's
 		self.PI_fact_p = self.ADphiP*Np/Bp_m_Cp
@@ -959,7 +958,7 @@ class MultipleScaleAnalysis:
 		
 		#start adding PN terms
 		if self.pn_spin_order>=7:
-			kDDJ2 = self.y*(        self.kDDJ2_4_const + self.sperp2_prec_avg*self.kDDJ2_4_sperp2 + self.chi_eff_prec_avg*self.chi_eff_prec_avg*self.kDDJ2_4_ch2)
+			kDDJ2 = self.y*(        self.kDDJ2_4_const + self.sperp2_prec_avg*self.kDDJ2_4_sperp2 + self.chi_eff2_prec_avg*self.kDDJ2_4_ch2)
 		if self.pn_spin_order>=6:
 			kDDJ2 = self.y*(kDDJ2 + self.chi_eff_prec_avg*self.kDDJ2_3_chi + self.dchi_prec_avg*self.kDDJ2_3_dch)
 		if self.pn_spin_order>=5:
@@ -995,7 +994,7 @@ class MultipleScaleAnalysis:
 
 		#for large PN spin orders, compute also SP corrections
 		if self.pn_spin_order>=5:
-			dDJ2 += (-1./3.)*self.y*self.dmu*self.nu*self.dchi_diff*cn*cn
+			dDJ2 += 0.5*self.y*self.dmu*self.nu*self.dchi_diff*cn*cn
 
 		return dDJ2
 
@@ -1125,14 +1124,14 @@ class pyEFPE_PN_derivatives:
 		self.chi_p_b6SO = my_cpoly(-(92444./45.)*np.pi*c_thec)
 		self.dch_p_b6SO = my_cpoly(-(19748./45.)*np.pi*dmu*c_thed)
 
-		#now store the e^{2n} coefficients appearing in the precession averaged Spin-Spin part of dy/dt
-		c_s2iS_a4SS = s2iS*np.array([8./5. - 8*dqS, 24./5. - (108./5.)*dqS, 3./5. - (63./20.)*dqS])
+		#now store the e^{2n} coefficients appearing in the precession averaged Spin-Spin part of dy/dt, including the radiation-reaction spin torque of 1705.07938
+		c_s2iS_a4SS = s2iS*np.array([14./15. - 8*dqS, 14./5. - (108./5.)*dqS, 7./20. - (63./20.)*dqS])
 		c_s2iA_a4SS = dqA*s2iA*np.array([-8., -108./5., -63./20.])
 		self.const_a4SS = my_cpoly(c_s2iS_a4SS + c_s2iA_a4SS)
-		self.chi2_a4SS = my_cpoly(np.array([156./5. + 12*dqS, 84. + (162./5.)*dqS, 123./10. + (189./40.)*dqS]))
-		self.sperp2_a4SS = my_cpoly(np.array([-84./5., -228./5., -33./5.]))
+		self.chi2_a4SS = my_cpoly(np.array([473./15. + 12*dqS, 85. + (162./5.)*dqS, 497./40. + (189./40.)*dqS]))
+		self.sperp2_a4SS = my_cpoly(np.array([-247./15., -223./5., -259./40.]))
 		self.chidch_a4SS = my_cpoly(dqA*np.array([24., 324./5., 189./20.]))
-		self.dch2_a4SS = my_cpoly(np.array([-2./5. + 12*dqS, -6./5. + (162./5.)*dqS, -3./20. + (189./40.)*dqS]))
+		self.dch2_a4SS = my_cpoly(np.array([-1./15. + 12*dqS, -1./5. + (162./5.)*dqS, -1./40. + (189./40.)*dqS]))
 		
 		self.chi2_p_a6SS = my_cpoly(np.array([30596./105. + (2539./105.)*dqS + (443./30.)*dqAdmu +  (-(688./5.) - (172./5.)*dqS)*nu, 115078./45. + (21317./60.)*dqS + (3253./60.)*dqAdmu + (-(3962./3.) - (1981./6.)*dqS)*nu, 4476649./2520. + (133703./420.)*dqS + (481./48.)*dqAdmu + (-(53267./45.) - (53267./180.)*dqS)*nu, 17019./140. + (29831./1120.)*dqS + (29./160.)*dqAdmu + (-(1343./15.) - (1343./60.)*dqS)*nu, 0.]))
 		self.chi2_sqrt_a6SS = my_cpoly(np.array([-(244./15.) - (52./15.)*dqS - (4./15.)*dqAdmu + (16./5. + (4./5.)*dqS)*nu, 6283./30. + (1339./30.)*dqS + (103./30.)*dqAdmu + (-(206./5.) - (103./10.)*dqS)*nu, -(48007./120.) - (10231./120.)*dqS - (787./120.)*dqAdmu + (787./10. + (787./40.)*dqS)*nu, -(183./20.) - (39./20.)*dqS - (3./20.)*dqAdmu + (9./5. + (9./20.)*dqS)*nu]))
@@ -1141,14 +1140,15 @@ class pyEFPE_PN_derivatives:
 		self.dch2_p_a6SS = my_cpoly(np.array([39./5. + (2539./105.)*dqS + (443./30.)*dqAdmu + (-(1163./15.) - (172./5.)*dqS)*nu, 659./15. + (21317./60.)*dqS + (3253./60.)*dqAdmu + (-(2399./15.) - (1981./6.)*dqS)*nu, 1769./90. + (133703./420.)*dqS + (481./48.)*dqAdmu + (2021./72. - (53267./180.)*dqS)*nu, 19./10. + (29831./1120.)*dqS + (29./160.)*dqAdmu + (-(3./10.) - (1343./60.)*dqS)*nu]))
 		self.dch2_sqrt_a6SS = my_cpoly(np.array([-(4./15.) - (52./15.)*dqS - (4./15.)*dqAdmu + (32./15. + (4./5.)*dqS)*nu, 103./30. + (1339./30.)*dqS + (103./30.)*dqAdmu + (-(412./15.) - (103./10.)*dqS)*nu, -(787./120.) - (10231./120.)*dqS - (787./120.)*dqAdmu +  (787./15. + (787./40.)*dqS)*nu, -(3./20.) - (39./20.)*dqS - (3./20.)*dqAdmu + (6./5. + (9./20.)*dqS)*nu]))
 		
-		#now store the e^{2n} coefficients appearing in the precession averaged Spin-Spin part of d(e^2)/dt
-		c_s2iS_b4SS = s2iS*np.array([-4./3., 34./3. - (938./15.)*dqS, 49./2. - (595./6.)*dqS, 9./4. - (37./4.)*dqS])
-		c_s2iA_b4SS = dqA*s2iA*np.array([0., -938./15., -595./6., -37./4.])
+		#now store the e^{2n} coefficients appearing in the precession averaged Spin-Spin part of d(e^2)/dt, divided by e^2 as all d(e^2)/dt coefficients
+		#with the radiation-reaction spin torque b4SS is proportional to e^2, so at this order circular orbits remain circular (there is no spin-induced minimum eccentricity)
+		c_s2iS_b4SS = s2iS*np.array([14. - (938./15.)*dqS, 21. - (595./6.)*dqS, 7./4. - (37./4.)*dqS])
+		c_s2iA_b4SS = dqA*s2iA*np.array([-938./15., -595./6., -37./4.])
 		self.const_b4SS = my_cpoly(c_s2iS_b4SS + c_s2iA_b4SS)
-		self.chi2_b4SS = my_cpoly(np.array([2./3., 3667./15. + (469./5.)*dqS, 4613./12. + (595./4.)*dqS, 287./8. + (111./8.)*dqS]))
-		self.sperp2_b4SS = my_cpoly(np.array([2./3., -1961./15., -2527./12., -157./8.]))
-		self.chidch_b4SS = my_cpoly(dqA*np.array([0., 938./5., 595./2., 111./4.]))
-		self.dch2_b4SS = my_cpoly(np.array([2./3., 1./3. + (469./5.)*dqS, -13./4. + (595./4.)*dqS, -3./8. + (111./8.)*dqS]))
+		self.chi2_b4SS = my_cpoly(np.array([3647./15. + (469./5.)*dqS, 2317./6. + (595./4.)*dqS, 289./8. + (111./8.)*dqS]))
+		self.sperp2_b4SS = my_cpoly(np.array([-1981./15., -1253./6., -155./8.]))
+		self.chidch_b4SS = my_cpoly(dqA*np.array([938./5., 595./2., 111./4.]))
+		self.dch2_b4SS = my_cpoly(np.array([-1. + (469./5.)*dqS, -3./2. + (595./4)*dqS, -1./8. + (111./8)*dqS]))
 		
 		self.chi2_p_b6SS = my_cpoly(np.array([1468414./945. + (2852./105.)*dqS + (3461./30.)*dqAdmu + (-(57844./45.) - (14461./45.)*dqS)*nu, 47715853./3780. + (1464091./840.)*dqS + (11007./40.)*dqAdmu + (-(21865./3.) - (21865./12.)*dqS)*nu, 4255831./504. + (166844./105.)*dqS + (2941./48.)*dqAdmu + (-(222533./45.) - (222533./180.)*dqS)*nu, 414027./1120. + (365363./4480.)*dqS + (511./640.)*dqAdmu + (-(1287./5.) - (1287./20.)*dqS)*nu]))
 		self.chi2_sqrt_b6SS = my_cpoly(np.array([49532./45. + (10556./45.)*dqS + (812./45.)*dqAdmu + (-(3248./15.) - (812./15.)*dqS)*nu, 140117./60. + (29861./60.)*dqS + (2297./60.)*dqAdmu + (-(2297./5.) - (2297./20.)*dqS)*nu, 3721./180. + (793./180.)*dqS + (61./180.)*dqAdmu + (-(61./15.) - (61./60.)*dqS)*nu]))
@@ -1381,18 +1381,17 @@ class pyEFPE_PN_derivatives:
 		self.dch_a13STQC = dmu*(-(456/5)*L2Aav + (43/5)*L2Bav) + (2751/20)*L2Adiff - (51/5)*L2Bdiff + (4936/15)*S2Adiff + (4/15)*S2Bdiff - (856/5)*L23Adiff + (272/5)*L32Adiff + (833/15)*S23Adiff - (204/5)*S32Adiff - 8*L23Bdiff - (1/15)*S23Bdiff
 
 	#function to compute Dy and De^2
-	def Dy_De2_Dl_Ddl(self, y, e2, chi_eff, dchi, dchi2, sperp2):
+	def Dy_De2_Dl_Ddl(self, y, e2, chi_eff, dchi, chi_eff2, chi_effdchi, dchi2, sperp2):
 
 		#compute different things that will be needed
 		sqrt1me2 = (1-e2)**0.5
-		one_m_sqrt = e2/(1 + sqrt1me2) #= 1 - np.sqrt(1 - e2)
+		inv_one_p_sqrt = 1./(1. + sqrt1me2)
+		one_m_sqrt = e2*inv_one_p_sqrt  #= 1 - np.sqrt(1 - e2)
 		sqrt_a = one_m_sqrt/sqrt1me2
 		e2sqrt = e2/sqrt1me2
 		log_fact = np.log((1 + sqrt1me2)/(8*y*sqrt1me2*(1-e2)))
 		y2 = y*y
 		y8 = y**8
-		chi_eff2 = chi_eff*chi_eff
-		chi_effdchi = chi_eff*dchi
 
 		#initialize the PN derivatives
 		Dy  = 0.
@@ -1419,12 +1418,12 @@ class pyEFPE_PN_derivatives:
 		if self.pn_max_order>=6:
 			if self.pn_phase_order>=6:
 				Dy  += self.p_a6NS(e2) + sqrt_a*self.sqrt_a6NS(e2) + log_fact*self.log_a6NS(e2)
-				De2 += e2*(self.p_b6NS(e2) + sqrt1me2*self.sqrt_b6NS(e2) + log_fact*self.log_b6NS(e2)) + one_m_sqrt*self.one_m_sqrt_b6NS
+				De2 += self.p_b6NS(e2) + sqrt1me2*self.sqrt_b6NS(e2) + log_fact*self.log_b6NS(e2) + inv_one_p_sqrt*self.one_m_sqrt_b6NS
 				k   += self.p_k4NS(e2) + sqrt1me2*self.sqrt_k4NS(e2)
 			if self.pn_spin_order>=6:
 				Dy  += chi_eff*self.chi_p_a6SO(e2) + dchi*self.dch_p_a6SO(e2) + chi_eff2*self.chi2_p_a6SS(e2) + chi_effdchi*self.chidch_p_a6SS(e2) + dchi2*self.dch2_p_a6SS(e2) + sqrt_a*(chi_eff2*self.chi2_sqrt_a6SS(e2) + chi_effdchi*self.chidch_sqrt_a6SS(e2) + dchi2*self.dch2_sqrt_a6SS(e2))
 				Dy  += self.const_a6SSpQC + chi_eff2*self.chi2_a6SSpQC + chi_effdchi*self.chidch_a6SSpQC + dchi2*self.dch2_a6SSpQC + sperp2*self.sperp2_a6SSpQC #quasi-circular perpendicular spin corrections
-				De2 += e2*(chi_eff*self.chi_p_b6SO(e2) + dchi*self.dch_p_b6SO(e2) + chi_eff2*self.chi2_p_b6SS(e2) + chi_effdchi*self.chidch_p_b6SS(e2) + dchi2*self.dch2_p_b6SS(e2) + sqrt1me2*(chi_eff2*self.chi2_sqrt_b6SS(e2) + chi_effdchi*self.chidch_sqrt_b6SS(e2) + dchi2*self.dch2_sqrt_b6SS(e2)))
+				De2 += chi_eff*self.chi_p_b6SO(e2) + dchi*self.dch_p_b6SO(e2) + chi_eff2*self.chi2_p_b6SS(e2) + chi_effdchi*self.chidch_p_b6SS(e2) + dchi2*self.dch2_p_b6SS(e2) + sqrt1me2*(chi_eff2*self.chi2_sqrt_b6SS(e2) + chi_effdchi*self.chidch_sqrt_b6SS(e2) + dchi2*self.dch2_sqrt_b6SS(e2))
 				k   += chi_eff2*self.chi2_p_k4SS(e2) + chi_effdchi*self.chidch_p_k4SS(e2) + dchi2*self.dch2_p_k4SS(e2)
 			Dy  *= y
 			De2 *= y
@@ -1432,22 +1431,22 @@ class pyEFPE_PN_derivatives:
 		if self.pn_max_order>=5:
 			if self.pn_phase_order>=5:
 				Dy  += self.p_a5NS(e2)
-				De2 += e2*self.p_b5NS(e2)
+				De2 += self.p_b5NS(e2)
 			if self.pn_spin_order>=5:
 				Dy  += chi_eff*(self.chi_p_a5SO(e2) + e2sqrt*self.chi_e2sqrt_a5SO(e2)) + dchi*(self.dch_p_a5SO(e2) + e2sqrt*self.dch_e2sqrt_a5SO(e2))
-				De2 += e2*(chi_eff*(self.chi_p_b5SO(e2) + sqrt1me2*self.chi_sqrt_b5SO(e2)) + dchi*(self.dch_p_b5SO(e2) + sqrt1me2*self.dch_sqrt_b5SO(e2)))
+				De2 += chi_eff*(self.chi_p_b5SO(e2) + sqrt1me2*self.chi_sqrt_b5SO(e2)) + dchi*(self.dch_p_b5SO(e2) + sqrt1me2*self.dch_sqrt_b5SO(e2))
 				k   += chi_eff*self.chi_p_k3SO(e2) + dchi*self.dch_p_k3SO(e2)
 				if self.horizon_absorption:
 					cab5 = dchi*self.dch_c5H + chi_eff*(self.chi_c5H + dchi2*self.chidch2_c5H + chi_eff2*self.chi3_c5H)
 					Dy  += self.pref_a5H(e2)*cab5
-					De2 += e2*self.pref_b5H(e2)*cab5
+					De2 += self.pref_b5H(e2)*cab5
 			Dy  *= y
 			De2 *= y
 			k   *= y
 		if self.pn_max_order>=4:
 			if self.pn_phase_order>=4:
 				Dy  += self.p_a4NS(e2) + sqrt_a*self.sqrt_a4NS(e2)
-				De2 += e2*(self.p_b4NS(e2) + sqrt1me2*self.sqrt_b4NS(e2))
+				De2 += self.p_b4NS(e2) + sqrt1me2*self.sqrt_b4NS(e2)
 				k   += self.p_k2NS(e2)
 			if self.pn_spin_order>=4:
 				Dy  += self.const_a4SS(e2) + chi_eff2*self.chi2_a4SS(e2) + chi_effdchi*self.chidch_a4SS(e2) + dchi2*self.dch2_a4SS(e2) + sperp2*self.sperp2_a4SS(e2)
@@ -1459,18 +1458,22 @@ class pyEFPE_PN_derivatives:
 		if self.pn_max_order>=3:
 			if self.pn_phase_order>=3:
 				Dy  += self.p_a3NS(e2)
-				De2 += e2*self.p_b3NS(e2)
+				De2 += self.p_b3NS(e2)
 			if self.pn_spin_order>=3:
 				Dy  += chi_eff*self.chi_p_a3SO(e2) + dchi*self.dch_p_a3SO(e2)
-				De2 += e2*(chi_eff*self.chi_p_b3SO(e2) + dchi*self.dch_p_b3SO(e2))
+				De2 += chi_eff*self.chi_p_b3SO(e2) + dchi*self.dch_p_b3SO(e2)
 				k   += chi_eff*self.chi_k1SO + dchi*self.dch_k1SO
 			Dy  *= y
 			De2 *= y
 			k   *= y
-		if self.pn_phase_order>=2:
-			Dy  = y2*(Dy  + self.p_a2NS(e2))
-			De2 = y2*(De2 + e2*self.p_b2NS(e2))
-			k   = y2*(k   + self.k0NS)
+		if self.pn_max_order>=2:
+			if self.pn_phase_order>=2:
+				Dy  += self.p_a2NS(e2)
+				De2 += self.p_b2NS(e2)
+				k   += self.k0NS
+			Dy  *= y2
+			De2 *= y2
+			k   *= y2
 		
 		#if required, add the tidal terms
 		DyTidal  = 0.
@@ -1491,13 +1494,13 @@ class pyEFPE_PN_derivatives:
 			De2Tidal =y2*(De2Tidal + self.p_b12T(e2) + sqrt1me2*self.sqrt_b12T(e2))
 			kTidal   =y2*(kTidal   + self.p_k10T(e2) + sqrt1me2*self.sqrt_k10T(e2))
 		if self.pn_tidal_order>=10:
-			Dy  +=    y2*y8*(DyTidal  + self.p_a10T(e2) + sqrt_a*self.sqrt_a10T(e2))
-			De2 += e2*y2*y8*(De2Tidal + self.p_b10T(e2) + sqrt1me2*self.sqrt_b10T(e2))
-			k   +=    y2*y8*(kTidal   + self.p_k8T(e2))
+			Dy  += y2*y8*(DyTidal  + self.p_a10T(e2) + sqrt_a*self.sqrt_a10T(e2))
+			De2 += y2*y8*(De2Tidal + self.p_b10T(e2) + sqrt1me2*self.sqrt_b10T(e2))
+			k   += y2*y8*(kTidal   + self.p_k8T(e2))
 
-		#always take into account the 0PN terms of Dy and De2
-		Dy = y*y8*self.nu*(self.p_a0NS(e2) + Dy)
-		De2 = -y8*self.nu*(e2*self.p_b0NS(e2) + De2)
+		#always take into account the 0PN terms of Dy and De2. Every term of De2 has to be proportional to e2, which is factored out here, so all d(e^2)/dt coefficients are stored divided by e^2
+		Dy =    y*y8*self.nu*(self.p_a0NS(e2) + Dy)
+		De2 = -e2*y8*self.nu*(self.p_b0NS(e2) + De2)
 
 		#compute D\lambda from Eq.(103)
 		Dl = y2*y
@@ -1509,41 +1512,27 @@ class pyEFPE_PN_derivatives:
 
 #compute the series expansion of the tLO integral for x->0 (here x=e**2)
 # F = (24/19)*x**(-24/19)*((1 + (121/304)*x)**(-3480/2299))*sqrt(1-x)*integral((x**(5/19))*((1 + (121/304)*x)**(1181/2299))*((1 - x)**(-3/2)))
+#coefficients of this series, from the highest to the lowest power of x
+F_tLO_coefs_at_0 = np.flip(np.array([1.000000000000000, -0.1511627906976744, 0.2656836084021005, 0.007463780007501875, 0.08800790590714085, 0.03153077124184580, 0.04185392210761341, 0.02761371124737777, 0.02642686119635599, 0.02145414169943131, 0.01926563742403364, 0.01677217450181226, 0.01503898450331388, 0.01347003088516929, 0.01220348405026613, 0.01110346195121149, 0.01016749330223870, 0.009352447459389354, 0.008642114232972108, 0.008016709107501086, 0.007463457161231162,0.006970902964332086, 0.006530253812462707, 0.006134111124121483, 0.005776451398258840, 0.005452229768143720, 0.005157232928828976, 0.004887901117379935, 0.004641215172072290, 0.004414596725230578,0.004205833180162198, 0.004013015784562471, 0.003834490347048246,0.003668816871424952, 0.003514736646109113, 0.003371145103099870, 0.003237069368178693, 0.003111649567641214, 0.002994123194217794, 0.002883811964918853, 0.002780110725151045, 0.002682478039498533,0.002590428180410570, 0.002503524280447905, 0.002421372457429333,0.002343616756405161, 0.002269934780185545, 0.002200033902499887, 0.002133647975961232, 0.002070534461714599, 0.002010471919657125]))
 def F_tLO_series_at_0(x):
-	coefs = np.array([1.000000000000000, -0.1511627906976744, 0.2656836084021005, 0.007463780007501875, 0.08800790590714085, 0.03153077124184580, 0.04185392210761341, 0.02761371124737777, 0.02642686119635599, 0.02145414169943131, 0.01926563742403364, 0.01677217450181226, 0.01503898450331388, 0.01347003088516929, 0.01220348405026613, 0.01110346195121149, 0.01016749330223870, 0.009352447459389354, 0.008642114232972108, 0.008016709107501086, 0.007463457161231162,0.006970902964332086, 0.006530253812462707, 0.006134111124121483, 0.005776451398258840, 0.005452229768143720, 0.005157232928828976, 0.004887901117379935, 0.004641215172072290, 0.004414596725230578,0.004205833180162198, 0.004013015784562471, 0.003834490347048246,0.003668816871424952, 0.003514736646109113, 0.003371145103099870, 0.003237069368178693, 0.003111649567641214, 0.002994123194217794, 0.002883811964918853, 0.002780110725151045, 0.002682478039498533,0.002590428180410570, 0.002503524280447905, 0.002421372457429333,0.002343616756405161, 0.002269934780185545, 0.002200033902499887, 0.002133647975961232, 0.002070534461714599, 0.002010471919657125])
-	return np.polyval(np.flip(coefs),x)
+	return np.polyval(F_tLO_coefs_at_0, x)
 
 #compute the series expansion of the tLO integral for x->1 (here x=e**2)
+#we are going to approximate the integral of ((1 - 1/u**2)**(5/19))*(1 - (121/425)/u**2)**(1181/2299) - 1 as -f0 + sum_{n=1}^{nmax} cn*u**-(2*n-1), with the coefficients cn from the highest to the lowest power
+F_tLO_coefs_at_1 = np.flip(np.array([0.40941176470588236, 0.02286320645905421, 0.008142925951557094, 0.004155878512401501, 0.0024847568765827364, 0.001633290511588348, 0.0011455395465032605, 0.000842577094447224, 0.0006427195446513564, 0.0005045715814217113, 0.00040544477831148924, 0.0003321116545345162, 0.0002764636962467965, 0.00023331895675436905, 0.0001992473575067662, 0.00017190919726595898, 0.00014966654751355843, 0.000131346469484909, 0.00011609207361015848, 0.00010326617525262309, 9.238740896587563e-05, 8.308691874613337e-05, 7.50784086790562e-05, 6.813705814151314e-05, 6.20844345948999e-05, 5.677753690123865e-05, 5.210072977646673e-05, 4.7959732146031274e-05, 4.427708468062032e-05, 4.0988696117937945e-05, 3.80411855904995e-05, 3.538981870077757e-05, 3.2996890965966614e-05, 3.083045152872919e-05, 2.886328796018351e-05, 2.707211306399751e-05, 2.543690918050699e-05, 2.3940396192787112e-05, 2.256759736012561e-05, 2.1305483020854193e-05, 2.014267666038337e-05, 1.906921121897629e-05, 1.8076326095558655e-05, 1.7156297290322297e-05, 1.6302294667351972e-05, 1.550826151746742e-05, 1.4768812541410176e-05, 1.407914711455732e-05]))
 def F_tLO_series_at_1(x):
-	
-	#we are going to approximate the integral of ((1 - 1/u**2)**(5/19))*(1 - (121/425)/u**2)**(1181/2299) - 1 as -f0 + sum_{n=1}^{nmax} cn*u**-(2*n-1)
-	cns = np.array([0.40941176470588236, 0.02286320645905421, 0.008142925951557094, 0.004155878512401501, 0.0024847568765827364, 0.001633290511588348, 0.0011455395465032605, 0.000842577094447224, 0.0006427195446513564, 0.0005045715814217113, 0.00040544477831148924, 0.0003321116545345162, 0.0002764636962467965, 0.00023331895675436905, 0.0001992473575067662, 0.00017190919726595898, 0.00014966654751355843, 0.000131346469484909, 0.00011609207361015848, 0.00010326617525262309, 9.238740896587563e-05, 8.308691874613337e-05, 7.50784086790562e-05, 6.813705814151314e-05, 6.20844345948999e-05, 5.677753690123865e-05, 5.210072977646673e-05, 4.7959732146031274e-05, 4.427708468062032e-05, 4.0988696117937945e-05, 3.80411855904995e-05, 3.538981870077757e-05, 3.2996890965966614e-05, 3.083045152872919e-05, 2.886328796018351e-05, 2.707211306399751e-05, 2.543690918050699e-05, 2.3940396192787112e-05, 2.256759736012561e-05, 2.1305483020854193e-05, 2.014267666038337e-05, 1.906921121897629e-05, 1.8076326095558655e-05, 1.7156297290322297e-05, 1.6302294667351972e-05, 1.550826151746742e-05, 1.4768812541410176e-05, 1.407914711455732e-05])
 	
 	#evaluate polynomial
 	u = 1-x
-	return ((48/19)*((425/304)**(1181/2299)))*(1 - 1.4555165803216864*np.sqrt(u) + u*np.polyval(np.flip(cns),u))*(x**(-24/19))*((1 + (121/304)*x)**(-3480/2299)) 
+	return ((48/19)*((425/304)**(1181/2299)))*(1 - 1.4555165803216864*np.sqrt(u) + u*np.polyval(F_tLO_coefs_at_1,u))*(x**(-24/19))*((1 + (121/304)*x)**(-3480/2299)) 
 
 #function to choose series at x=0 or at x=1 (here x=e**2)
 def F_tLO_series(x, x_thr=0.4):
 	
-	#distinguish case in which x is an array or not
-	if np.ndim(x)==0:
-		#if x small, use series expansion at 0, otherwise use series expansion at 1
-		if x<=x_thr: return F_tLO_series_at_0(x)
-		else: return F_tLO_series_at_1(x)
-		
-	else:
-		#make sure x is a numpy array of floats
-		x = np.asarray(x, dtype=float)
-
-		#if x small, use series expansion at 0, otherwise use series expansion at 1
-		F = np.zeros_like(x)
-		i_low = x<=x_thr
-		i_high = np.logical_not(i_low)
-		if np.any(i_low):  F[i_low] = F_tLO_series_at_0(x[i_low])
-		if np.any(i_high): F[i_high] = F_tLO_series_at_1(x[i_high])
-	
-		return F
+	#if x small, use series expansion at 0, otherwise use series expansion at 1 (for arrays, evaluating each only where it applies)
+	if np.ndim(x)==0: return F_tLO_series_at_0(x) if (x<=x_thr) else F_tLO_series_at_1(x)
+	x = np.asarray(x, dtype=float)
+	return np.piecewise(x, [(x<=x_thr)], [F_tLO_series_at_0, F_tLO_series_at_1])
 
 #function to compute Newtonian time
 def tLO_func(y, e2, m1, m2):

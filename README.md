@@ -6,7 +6,7 @@
 
 If you use `pyEFPEHM` in your research, please cite:
 
-- G. Morras, G. Pratten, P. Schmidt, and A. Buonanno, _Post-Newtonian inspiral waveform model for eccentric precessing binaries with higher-order modes and matter effects_, [arXiv:2604.11903](https://arxiv.org/abs/2604.11903) | [INSPIRE](https://inspirehep.net/literature/3144772)
+- G. Morras, G. Pratten, P. Schmidt, and A. Buonanno, _Post-Newtonian inspiral waveform model for eccentric precessing binaries with higher-order modes and matter effects_, [Phys. Rev. D 114 (2026), 044032](https://doi.org/10.1103/lxtg-6psv) | [INSPIRE](https://inspirehep.net/literature/3144772)
 
 You can also consider citing:
 
@@ -14,7 +14,11 @@ You can also consider citing:
 
 - G. Morras, G. Pratten, and P. Schmidt, _Improved post-Newtonian waveform model for inspiralling precessing-eccentric compact binaries_, [Phys. Rev. D 111 (2025), 084052](https://doi.org/10.1103/PhysRevD.111.084052) | [INSPIRE](https://inspirehep.net/literature/2877111)
 
-- A. Alvaro-Díaz and G. Morras, _Horizon absorption in eccentric precessing binary black hole inspirals and its importance for gravitational wave data analysis_, [arXiv:2606.11705](https://arxiv.org/abs/2606.11705) | [INSPIRE](https://inspirehep.net/literature/3167570)
+- A. Alvaro-Díaz and G. Morras, _Horizon absorption in eccentric precessing binary black hole inspirals and its importance for gravitational wave data analysis_, [Phys. Rev. D 114 (2026), 044033](https://doi.org/10.1103/9s9q-hc3r) | [INSPIRE](https://inspirehep.net/literature/3167570)
+
+- I. Markin, G. Morras, and T. Dietrich, _Numerical simulations of low-mass black hole-neutron star mergers with moderate eccentricities_, [arXiv:2610.21560](https://arxiv.org/abs/2610.21560) | [INSPIRE](https://inspirehep.net/literature/3215576)
+
+- G. Morras, _Completing the radiation reaction dynamics of eccentric precessing compact binaries at the second post-Newtonian order_, [arXiv:2612.17539](https://arxiv.org/abs/2612.17539) | [INSPIRE](https://inspirehep.net/literature/3241470)
 
 ## Installation
 

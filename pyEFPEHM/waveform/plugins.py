@@ -24,9 +24,9 @@ PYEFPE_KEYS = frozenset((
     'Sigma23_1', 'Sigma23_2', 'Sigma32_1', 'Sigma32_2', 'NS_quasi_universal_relations',
     'pn_phase_order', 'pn_spin_order', 'pn_amplitude_order', 'pn_tidal_order',
     'horizon_absorption', 'Amplitude_tol', 'Amplitude_pmax', 'harmonic_array',
-    'DJ2_tol', 'RR_sol_rtol', 'RR_sol_atol', 'NecessaryModes_UpdatePeriod',
+    'DJ2_tol', 'RR_sol_rtol', 'RR_sol_atol',
     'Series_Reversion_Order', 'Interpolate_Amplitudes',
-    'Interp_points_per_prec_cycle', 'Extra_interp_points_Nlm_p',
+    'Interp_points_per_prec_cycle',
     'SPA_Frequency_rtol', 'SUA_kmax',
 ))
 
@@ -51,8 +51,9 @@ def rename_parameters(parameters):
     # The four '*_order' are forwarded verbatim, including the -1 PyCBC defaults to,
     # which selects the maximum available order in pyEFPEHM as it does in LAL. That is
     # a no-op for a point-particle binary, where the tidal terms vanish identically.
-    # 'anomaly' comes last since the comprehension keeps the last match, and
-    # PyCBC injects mean_per_ano=0.0 into every call.
+    # The conversions are applied in reverse order and only fill names that are
+    # unset, so 'anomaly' (last) takes precedence over 'mean_per_ano', which PyCBC
+    # injects as 0.0 into every call.
     # 'eccentricity', 'mode_array', the masses, spins, distance and inclination
     # are absent since pyEFPEHM already uses the PyCBC name for them.
     conversions = {'coa_phase': 'phase',
@@ -68,14 +69,9 @@ def rename_parameters(parameters):
                    'anomaly': 'mean_anomaly',
                    }
 
-    renamed_params = {
-        new_name: parameters[old_name]
-        for old_name, new_name in conversions.items()
-        if (old_name in parameters) and (parameters[old_name] is not None)
-    }
-    for new_name, value in renamed_params.items():
-        if parameters.get(new_name) is None:
-            parameters[new_name] = value
+    for old_name, new_name in reversed(conversions.items()):
+        if (parameters.get(old_name) is not None) and (parameters.get(new_name) is None):
+            parameters[new_name] = parameters[old_name]
 
     # 'f_lower' is -1 in the sequence plugin, where it is not a start frequency
     if (parameters.get('f_lower') is not None) and (parameters['f_lower'] > 0):

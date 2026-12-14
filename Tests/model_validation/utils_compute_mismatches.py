@@ -18,6 +18,9 @@ except: print("Warning: could not import pyEFPE")
 try:    import pyEFPEHM
 except: print("Warning: could not import pyEFPEHM")
 
+try:    from pyEFPE_variants import MODELS, get_model, pyEFPE_module
+except: print("Warning: could not import pyEFPE_variants")
+
 from scipy.signal.windows import tukey
 from scipy.fft import fft, rfft, irfft
 from scipy.optimize import minimize_scalar, minimize, differential_evolution
@@ -658,11 +661,11 @@ def pyEFPE_like_generator(approx_string, freqs, params_pyEFPE, f_min_gen_fact=No
 	elif f_min_gen_fact is None:
 		f_min_gen_fact = p_pyEFPE['f22_start']/np.amin(freqs)
 	
-	#cases where the approximant is pyEFPE or pyEFPEHM
+	#cases where the approximant is pyEFPE or pyEFPEHM (or one of its variants in pyEFPE_variants.py)
 	if approx_string=="pyEFPE":
 		return pyEFPE.pyEFPE(to_legacy_pyEFPE_params(p_pyEFPE)).generate_waveform(freqs)
-	elif approx_string=="pyEFPEHM":
-		return pyEFPEHM.pyEFPE(p_pyEFPE).generate_waveform(freqs)
+	elif approx_string.startswith("pyEFPEHM"):
+		return get_model(approx_string)(p_pyEFPE).generate_waveform(freqs)
 	#cases where approximant is not in pyEFPE family
 	else:
 		#check if approximant is in pyseobnr
@@ -763,7 +766,7 @@ def initialize_signal_generator(f_min, delta_f, params_pyEFPE, approx_string, pn
 	return signal_generator
 
 #function to create string ID from relevant parameters
-def generate_string_ID(Nsamples, precessing, approximant, psd_name, mc_low, mc_high, q_low, q_high, s1_high, s2_high, flim_type, pn_spin_order, pn_phase_order, pn_amplitude_order, params_pyEFPE, minimize_parameters=[], ecc_high=0, fmax_flim=1, string_start='_'):
+def generate_string_ID(Nsamples, precessing, approximant, psd_name, mc_low, mc_high, q_low, q_high, s1_high, s2_high, flim_type, pn_spin_order, pn_phase_order, pn_amplitude_order, params_pyEFPE, minimize_parameters=[], ecc_high=0, fmax_flim=1, string_start='_', template_approx_string="pyEFPEHM"):
 	
 	#if the system is precessing, add a prefix to indicate it
 	string_ID = string_start
@@ -774,6 +777,9 @@ def generate_string_ID(Nsamples, precessing, approximant, psd_name, mc_low, mc_h
 	
 	#generate generic string ID, with approximant and parameter space used
 	string_ID += approximant+'_N_%s_mc_%.3g_%.3g_q_%.3g_%.3g_s1_%.3g_s2_%.3g_fmax_%.3g%s_PN_spin_%s_phase_%s_amp_%s'%(Nsamples, mc_low, mc_high, q_low, q_high, s1_high, s2_high, fmax_flim, flim_type, pn_spin_order, pn_phase_order, pn_amplitude_order)
+
+	#if the template is not pyEFPEHM, add it
+	if template_approx_string!="pyEFPEHM": string_ID += '_template_'+template_approx_string
 	
 	#add it to string different kwargs in params_pyEFPE
 	if 'SUA_kmax' in params_pyEFPE.keys(): string_ID += '_SUA_%s'%(params_pyEFPE['SUA_kmax'])
@@ -793,7 +799,7 @@ def generate_string_ID(Nsamples, precessing, approximant, psd_name, mc_low, mc_h
 	return string_ID
 
 #function to compute mismatches
-def random_mismatches_with_EFPE(Nsamples, approx_string, seglen=128, f_min=20, flim_type='ISCO', fmax_flim=1, psd_name=None, distance_Mpc=10, mc_low=1.4, mc_high=2.6, q_low=1, q_high=4, s1_low=None, s1_high=1, s2_low=None, s2_high=1, ecc_high=0, precessing=True, params_pyEFPE={}, pn_spin_order=None, pn_phase_order=None, pn_amplitude_order=None, f_min_gen_fact=0.8, minimize_parameters=[], outdir='./outdir', nworkers=-1, print_progress=True, rtol_e=0.1, rtol_p=0.1, maxiter=100, popsize=15):
+def random_mismatches_with_EFPE(Nsamples, approx_string, seglen=128, f_min=20, flim_type='ISCO', fmax_flim=1, psd_name=None, distance_Mpc=10, mc_low=1.4, mc_high=2.6, q_low=1, q_high=4, s1_low=None, s1_high=1, s2_low=None, s2_high=1, ecc_high=0, precessing=True, params_pyEFPE={}, pn_spin_order=None, pn_phase_order=None, pn_amplitude_order=None, f_min_gen_fact=0.8, minimize_parameters=[], outdir='./outdir', nworkers=-1, print_progress=True, rtol_e=0.1, rtol_p=0.1, maxiter=100, popsize=15, template_approx_string="pyEFPEHM"):
 	
 	#complete params_pyEFPE with things that dont change
 	if 'f22_start' not in params_pyEFPE: params_pyEFPE['f22_start'] = f_min_gen_fact*f_min
@@ -810,7 +816,7 @@ def random_mismatches_with_EFPE(Nsamples, approx_string, seglen=128, f_min=20, f
 	delta_f = 1/seglen
 
 	#add to params the necessary things to reconstruct results
-	params.update({'approx_string': approx_string, 'psd_name': psd_name, 'dL': distance_Mpc, 'seglen': seglen, 'f_min': f_min, 'flim_type': flim_type, 'fmax_flim': fmax_flim, 'delta_f': delta_f, 'precessing': precessing, 'params_pyEFPE': params_pyEFPE, 'pn_spin_order': pn_spin_order, 'pn_phase_order': pn_phase_order, 'pn_amplitude_order': pn_amplitude_order, 'minimize_parameters': minimize_parameters})
+	params.update({'approx_string': approx_string, 'template_approx_string': template_approx_string, 'psd_name': psd_name, 'dL': distance_Mpc, 'seglen': seglen, 'f_min': f_min, 'flim_type': flim_type, 'fmax_flim': fmax_flim, 'delta_f': delta_f, 'precessing': precessing, 'params_pyEFPE': params_pyEFPE, 'pn_spin_order': pn_spin_order, 'pn_phase_order': pn_phase_order, 'pn_amplitude_order': pn_amplitude_order, 'minimize_parameters': minimize_parameters})
 
 	#compute f_max to be a fraction of the ISCO
 	params['f_max'] = np.floor(np.maximum(fmax_flim*params['f_'+flim_type], f_min + 10*delta_f)*seglen)*delta_f
@@ -849,7 +855,7 @@ def random_mismatches_with_EFPE(Nsamples, approx_string, seglen=128, f_min=20, f
 		for pyEFPE_key, LAL_key in pyEFPE_keys.items(): p_pyEFPE[pyEFPE_key] = p[LAL_key]
 
 		#compute the minimum mismatches and the parameters for which it is minimized for each case
-		output_mismatch = numerically_minimize_mismatch(h_signal, freqs, p_pyEFPE, minimize_parameters, asd=asd, rtol_e=rtol_e, rtol_p=rtol_p, maxiter=maxiter, popsize=popsize, disp=False, workers=1)
+		output_mismatch = numerically_minimize_mismatch(h_signal, freqs, p_pyEFPE, minimize_parameters, approx_string=template_approx_string, asd=asd, rtol_e=rtol_e, rtol_p=rtol_p, maxiter=maxiter, popsize=popsize, disp=False, workers=1)
 			
 		#if required print information
 		if print_progress: print('%s/%s -> mc=%.2g, q=%.2g, chi_eff=%.2g, chi_p=%.2g, e=%.2g -> MM: %.3g'%(p['ip']+1, Nsamples, params['mc'][p['ip']], params['q'][p['ip']], params['chi_eff'][p['ip']], params['chi_p'][p['ip']], params['ecc'][p['ip']], output_mismatch[0]))
@@ -880,7 +886,7 @@ def random_mismatches_with_EFPE(Nsamples, approx_string, seglen=128, f_min=20, f
 	if not os.path.exists(outdir): os.makedirs(outdir)
 	
 	#create an identifiable name for the file
-	string_id = generate_string_ID(Nsamples, precessing, approx_string, psd_name, mc_low, mc_high, q_low, q_high, s1_high, s2_high, flim_type, pn_spin_order, pn_phase_order, pn_amplitude_order, params_pyEFPE, minimize_parameters=minimize_parameters, ecc_high=ecc_high, fmax_flim=fmax_flim)
+	string_id = generate_string_ID(Nsamples, precessing, approx_string, psd_name, mc_low, mc_high, q_low, q_high, s1_high, s2_high, flim_type, pn_spin_order, pn_phase_order, pn_amplitude_order, params_pyEFPE, minimize_parameters=minimize_parameters, ecc_high=ecc_high, fmax_flim=fmax_flim, template_approx_string=template_approx_string)
 	
 	#dump it
 	with open(outdir+'/params'+string_id+'.pickle', 'wb') as handle: pickle.dump(params, handle, protocol=pickle.HIGHEST_PROTOCOL)
@@ -915,9 +921,8 @@ def compare_waveforms_from_params(params, plot_order='maximum mismatch'):
 		if type(params['psd_name'])==str: asd = np.interp(freqs, params['freqs_asd'], params['asd'])
 		else:                             asd = None
 
-		#compute pyEFPE waveform
-		wf = pyEFPEHM.pyEFPE(params['all_params_pyEFPE'][ip])
-		hp_pyEFPE, hc_pyEFPE = wf.generate_waveform(freqs)
+		#compute template waveform (results saved without template_approx_string used pyEFPEHM)
+		hp_pyEFPE, hc_pyEFPE = pyEFPE_like_generator(params.get('template_approx_string', 'pyEFPEHM'), freqs, params['all_params_pyEFPE'][ip])
 		h_pyEFPE = pol_response(hp_pyEFPE, hc_pyEFPE, params['pol_h'][ip])
 		
 		#adjust the amplitude, phase and reference time of pyEFPE waveform
